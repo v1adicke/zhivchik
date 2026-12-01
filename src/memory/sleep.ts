@@ -132,7 +132,7 @@ function resolveDeps(deps: SleepDeps): Deps {
  * Новые модели Anthropic отвечают 400 на принудительный tool_choice, а без
  * этой опции @ai-sdk/anthropic может просить JSON принудительным вызовом тула.
  */
-function providerOptions(model: LanguageModel) {
+export function providerOptions(model: LanguageModel) {
   return typeof model !== "string" && model.provider === "anthropic.messages"
     ? { anthropic: { structuredOutputMode: "outputFormat" as const } }
     : undefined;

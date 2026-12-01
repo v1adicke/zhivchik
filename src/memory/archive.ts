@@ -490,3 +490,33 @@ export function botHasReplied(chatId: number | string): boolean {
     .get(chatKey(chatId)) as { found: number };
   return row.found === 1;
 }
+
+/** Случайные окна из нескольких подряд идущих нескрытых сообщений, без чтения всего чата. */
+export function randomWindows(
+  chatId: number | string,
+  size: number,
+  count: number,
+  random: () => number = Math.random,
+): SavedMessage[][] {
+  const key = chatKey(chatId);
+  const db = getMemoryDb();
+  const total = (
+    db
+      .query(
+        "SELECT COUNT(*) AS n FROM messages WHERE chat_id = ? AND hidden = 0",
+      )
+      .get(key) as { n: number }
+  ).n;
+  const slots = Math.max(1, total - size + 1);
+  const query = db.query(
+    `SELECT ${MESSAGE_COLUMNS} FROM messages
+     WHERE chat_id = ? AND hidden = 0
+     ORDER BY id LIMIT ? OFFSET ?`,
+  );
+
+  return Array.from({ length: count }, () =>
+    (query.all(key, size, Math.floor(random() * slots)) as MessageRow[]).map(
+      fromRow,
+    ),
+  );
+}
