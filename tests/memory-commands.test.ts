@@ -61,13 +61,17 @@ const stranger = { id: 6, is_bot: false, first_name: "Чужой" };
 const chat = { id: CHAT, type: "private" as const, first_name: "Админ" };
 let updateId = 1;
 
-const sayAs = (from: typeof admin, text: string) =>
+const sayAs = (
+  from: typeof admin,
+  text: string,
+  where: { id: number; type: string } = chat,
+) =>
   bot.handleUpdate({
     update_id: updateId++,
     message: {
       message_id: updateId,
       date: 1,
-      chat,
+      chat: where,
       from,
       text,
       entities: [
@@ -216,6 +220,38 @@ test("an admin can see a card by nickname", async () => {
   seedMemory();
   await say("/memory фикус");
   expect(lastReply()).toContain("учится на третьем курсе");
+});
+
+test("a card in a group hides sensitive lines", async () => {
+  const group = { id: -100, type: "supergroup", title: "Группа" };
+  for (const id of [CHAT, group.id]) {
+    seedChat(id, 5);
+    writeSleep(
+      id,
+      {
+        ...emptyWrite(),
+        cardLines: {
+          add: [false, true].map((sensitive) => ({
+            personId: 7,
+            text: sensitive ? "лечит зуб" : "водит трамвай",
+            source: 7,
+            kind: "fact" as const,
+            since: "2026-11-01",
+            sensitive,
+            messageIds: [],
+          })),
+          close: [],
+        },
+      },
+      meta(),
+    );
+    addAlias(String(id), 7, "фикус", { kind: "nick", origin: "sleep" });
+  }
+  await sayAs(admin, "/memory фикус", group);
+  expect(lastReply()).toContain("водит трамвай");
+  expect(lastReply()).not.toContain("лечит зуб");
+  await say("/memory фикус");
+  expect(lastReply()).toContain("лечит зуб");
 });
 
 test("a stranger cannot see cards", async () => {
