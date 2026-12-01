@@ -87,11 +87,13 @@ bot.use(async (ctx, next) => {
       // Вложения описываем Гроком и дописываем описание в архив, стикеры
       // попутно копятся в библиотеку. Всё фоном: это горячий путь обработки
       // сообщения, ждать здесь сетевые вызовы нельзя.
-      void ingestMessageMedia(ctx.api, chatId, target, { isNewMessage }).catch(
-        (error: unknown) => {
+      if (getConfig().features.mediaIngest) {
+        void ingestMessageMedia(ctx.api, chatId, target, {
+          isNewMessage,
+        }).catch((error: unknown) => {
           console.error("[media] ингест не удался:", error);
-        },
-      );
+        });
+      }
     }
   }
 
@@ -118,7 +120,9 @@ await botCommands.setCommands(bot);
 
 // Бот мог упасть между сохранением стикера и генерацией описания —
 // без догона такой стикер навсегда остался бы невидимым для подбора.
-void resumeStickerDescriptions(bot.api);
+if (getConfig().features.mediaIngest) {
+  void resumeStickerDescriptions(bot.api);
+}
 
 async function stop() {
   bot.stop();

@@ -1,6 +1,7 @@
 import type { MiddlewareFn, NextFunction } from "grammy";
 import { isAutoReplyChat } from "./access";
 import { askChatStream } from "./ai/chat";
+import { getConfig } from "./config";
 import { shouldButtIn } from "./ai/classify";
 import { buildChatContext } from "./context";
 import { getChatHistory } from "./memory";
@@ -146,7 +147,10 @@ async function tryButtIn(ctx: MyContext): Promise<void> {
  */
 export function unpromptedStickers(): MiddlewareFn<MyContext> {
   return async (ctx: MyContext, next: NextFunction) => {
-    if (await passesCheapGates(ctx)) {
+    if (
+      getConfig().features.unpromptedStickers &&
+      (await passesCheapGates(ctx))
+    ) {
       void tryButtIn(ctx).catch((error: unknown) => {
         console.error("[unprompted] не удалось:", error);
       });

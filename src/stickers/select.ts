@@ -1,6 +1,8 @@
 import { generateObject } from "ai";
 import { z } from "zod";
 import { stickerPickerModel } from "../ai/model-registry";
+import { getConfig } from "../config";
+import type { BotConfig } from "../config/types";
 import { STICKER_SHORTLIST_LIMIT } from "../types";
 import {
   getUsableStickers,
@@ -24,11 +26,16 @@ const shortlistSchema = z.object({
     .describe("id подходящих стикеров, самые уместные первыми"),
 });
 
-const SYSTEM_PROMPT = `Ты подбираешь стикеры для чат-бота, который отыгрывает персонажа в чате.
+export function buildStickerPickerPrompt({
+  name,
+  description,
+}: BotConfig): string {
+  return `Ты подбираешь стикеры для чат-бота, который отыгрывает ${name} — ${description}.
 Тебе дают сообщение из чата и каталог стикеров с описаниями. Верни id тех, которые уместно кинуть в ответ на это сообщение.
 Отбирай по смыслу и настроению, а не по совпадению слов: описание «кот с растерянной мордой» подходит под растерянность, даже если слова «кот» в сообщении нет.
 Порядок важен — самые уместные первыми. Бери только то, что действительно ложится; если подходит три стикера, верни три, а не двадцать.
 Если не подходит вообще ничего, верни пустой список. Не выдумывай id, которых нет в каталоге.`;
+}
 
 function formatCatalog(entries: StickerEntry[]): string {
   return entries.map((entry) => `${entry.id}: ${entry.description}`).join("\n");
@@ -41,7 +48,7 @@ async function askModelForShortlist(
   const result = await generateObject({
     model: stickerPickerModel,
     schema: shortlistSchema,
-    system: SYSTEM_PROMPT,
+    system: buildStickerPickerPrompt(getConfig()),
     temperature: 0,
     // Ответ — короткий список id, но модель reasoning-овая, и на тесном
     // лимите она обрывала JSON на полуслове.

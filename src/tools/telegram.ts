@@ -7,6 +7,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { getConfig } from "../config";
 import { addChatMemoryFact, rememberMessage } from "../memory";
 import { enrichMediaLabel, toSavedMessage } from "../session";
 import {
@@ -555,6 +556,14 @@ export function createTelegramTools({
       },
     }),
   };
+
+  const { features } = getConfig();
+  if (!features.voice) {
+    delete tools.generateVoiceMessage;
+  }
+  if (!features.images) {
+    delete tools.generateImage;
+  }
 
   // Тул собирается на каждое сообщение из отобранных кандидатов: держать
   // всю библиотеку в enum и в описании — это тысячи токенов в каждом

@@ -141,7 +141,7 @@ botCommands.command(
         // Сид курируется руками, и applySeed вернёт описание только для
         // стикера, которого в библиотеке нет вообще, — значит, не вернёт.
         entry.source === "seed"
-          ? "(стикер встроенный, описание из seed.ts теперь перекрыто)"
+          ? "(стикер из stickers.json, его описание теперь перекрыто)"
           : undefined,
       ]
         .filter(Boolean)
@@ -165,8 +165,8 @@ botCommands.command(
       return;
     }
 
-    // Форма записи для SEED_STICKERS в src/stickers/seed.ts. Стикеры из
-    // чата попадают в библиотеку сами, сид нужен для курируемых руками.
+    // Форма записи для stickers.json. Стикеры из чата попадают в
+    // библиотеку сами, сид нужен для курируемых руками.
     const stickerEntry = {
       id: "replace-me",
       fileId: sticker.file_id,

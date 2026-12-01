@@ -2,7 +2,8 @@ import { readFile } from "node:fs/promises";
 import type { Sticker } from "@grammyjs/types";
 import { writeJsonFile } from "../json-file";
 import { countMatchingTokens, tokenize } from "../text-search";
-import { SEED_STICKERS } from "./seed";
+import { getConfig } from "../config";
+import type { SeedSticker } from "../config/types";
 
 export type StickerKind = "static" | "animated" | "video";
 export type StickerStatus = "pending" | "ready" | "failed";
@@ -60,10 +61,13 @@ function nowIso(): string {
 }
 
 /** Подмешивает сид-стикеры, если записи с таким id ещё нет. */
-function applySeed(stickers: Record<string, StickerEntry>): boolean {
+export function applySeed(
+  stickers: Record<string, StickerEntry>,
+  seeds: SeedSticker[],
+): boolean {
   let added = false;
 
-  for (const seed of SEED_STICKERS) {
+  for (const seed of seeds) {
     if (stickers[seed.id]) {
       continue;
     }
@@ -96,7 +100,7 @@ async function readStickerFile(): Promise<StickerFile> {
     }
   }
 
-  if (applySeed(stickers)) {
+  if (applySeed(stickers, getConfig().stickers)) {
     dirty = true;
   }
 
