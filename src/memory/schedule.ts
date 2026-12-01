@@ -3,6 +3,7 @@ import { botHasReplied, countMessagesAfter, getMessagesAfter } from "./archive";
 import { getMemoryDb } from "./db";
 import { refreshRareCards, sleepChat, type SleepDeps } from "./sleep";
 import { lastSleep } from "./store";
+import { embedMissing } from "./vectors";
 
 const NEW_MESSAGES = 30;
 const QUIET_DAYS = 7;
@@ -107,6 +108,8 @@ export async function runNight(now: Date, deps: SleepDeps = {}): Promise<void> {
     if (outcome.status === "done" && sunday && group) {
       await refreshRareCards(chat.id, nightDeps);
     }
+    // после смены модели эмбеддингов или упавших эмбеддингов векторы догоняются тут
+    await embedMissing(chat.id, deps.embed);
   }
   // прерванная ночь не считается: после перезапуска ее догонят
   if (deps.signal?.aborted) {
