@@ -9,13 +9,11 @@ test("example config is valid", async () => {
   expect(config.decisionSteps).toContain("Шаг 1.");
 });
 
-test("preview prints all three prompts", () => {
-  const run = Bun.spawnSync([
-    "bun",
-    "run",
-    "src/prompt-preview.ts",
-    "config.example",
-  ]);
+test("preview prints all three prompts", async () => {
+  const dir = await writeConfigDir({
+    "bot.yaml": "name: Саша\nfeatures:\n  media_ingest: true\n",
+  });
+  const run = Bun.spawnSync(["bun", "run", "src/prompt-preview.ts", dir]);
   const out = run.stdout.toString();
   expect(run.exitCode).toBe(0);
   expect(out.startsWith("=== личка ===")).toBe(true);
@@ -31,4 +29,19 @@ test("preview fails on a broken config", async () => {
   const run = Bun.spawnSync(["bun", "run", "src/prompt-preview.ts", dir]);
   expect(run.exitCode).toBe(1);
   expect(run.stderr.toString()).toContain("colour");
+});
+
+const preview = (dir: string) =>
+  Bun.spawnSync(["bun", "run", "src/prompt-preview.ts", dir]).stdout.toString();
+
+test("preview shows actions for models without tools", async () => {
+  const dir = await writeConfigDir({
+    "bot.yaml":
+      "models:\n  - { id: a, label: A, provider: openrouter, model: x/a, tools: false }\n",
+  });
+  expect(preview(dir)).toContain("[ДЕЙСТВИЯ]");
+});
+
+test("preview skips the unprompted prompt without stickers", () => {
+  expect(preview("config.example")).not.toContain("=== незваный ===");
 });

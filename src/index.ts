@@ -8,8 +8,7 @@ import {
   describeConfig,
   getConfig,
   initConfig,
-  setConfig,
-  withTelegramName,
+  setTelegramName,
 } from "./config";
 import { parseAdminIds } from "./admin";
 import { ConfigError } from "./config/load";
@@ -53,7 +52,7 @@ try {
 
 const bot = new Bot<MyContext>(token);
 await bot.init();
-setConfig(withTelegramName(getConfig(), bot.botInfo.first_name));
+setTelegramName(bot.botInfo.first_name);
 console.log(await describeConfig(configDir, getConfig()));
 
 // без своего обработчика grammY на первой же ошибке останавливает polling

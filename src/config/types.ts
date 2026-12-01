@@ -2,6 +2,20 @@ import type { StickerEntry } from "../stickers/library";
 
 export type CoreRulesMode = "default" | "none" | "file";
 
+export type ServiceKind = "classifier" | "stickerPicker" | "vision" | "mediaVision";
+
+export type SettingField =
+  | "name"
+  | "aliases"
+  | "description"
+  | "persona"
+  | "startMessage"
+  | "timezoneOffsetHours"
+  | "features"
+  | "models"
+  | "defaultModel"
+  | `serviceModels.${ServiceKind | "image" | "tts"}`;
+
 export type Reasoning = "low" | "medium" | "high";
 
 export type ProviderConfig = {
@@ -70,4 +84,6 @@ export type BotConfig = {
   persona: string;
   decisionSteps: string;
   stickers: SeedSticker[];
+  // поля, которые задали файлы: из Telegram их не поменять
+  locked: SettingField[];
 };

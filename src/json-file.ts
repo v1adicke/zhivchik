@@ -6,7 +6,11 @@ const queues = new Map<string, Promise<unknown>>();
 
 // пишем во временный файл и подменяем rename'ом: упавший посреди записи
 // процесс оставит старый файл целым, а не обрезанный JSON
-export function writeJsonFile(path: string, value: unknown): Promise<void> {
+export function writeJsonFile(
+  path: string,
+  value: unknown,
+  options: { mode?: number } = {},
+): Promise<void> {
   const data = JSON.stringify(value, null, 2);
   const tmpPath = `${path}.${randomUUID()}.tmp`;
 
@@ -19,7 +23,7 @@ export function writeJsonFile(path: string, value: unknown): Promise<void> {
         (info) => info.mode & 0o777,
         (error: NodeJS.ErrnoException) => {
           if (error.code === "ENOENT") {
-            return undefined;
+            return options.mode;
           }
           throw error;
         },

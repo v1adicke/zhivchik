@@ -2,7 +2,12 @@ import { join } from "node:path";
 import type { z } from "zod";
 import { defaultConfig } from "./defaults";
 import { botFileSchema, stickersFileSchema, type BotFile } from "./schema";
-import type { BotConfig, ModelConfig, ServiceModelConfig } from "./types";
+import type {
+  BotConfig,
+  ModelConfig,
+  ServiceModelConfig,
+  SettingField,
+} from "./types";
 
 export class ConfigError extends Error {}
 
@@ -86,7 +91,7 @@ function toServiceModel(
   };
 }
 
-function checkModels(file: BotFile, config: BotConfig): void {
+function checkModels(config: BotConfig): void {
   const fail = (path: string, message: string) => {
     throw new ConfigError(`bot.yaml: ${path}: ${message}`);
   };
@@ -123,14 +128,36 @@ function checkModels(file: BotFile, config: BotConfig): void {
     }
   }
 
-  for (const [name, provider] of Object.entries(file.providers ?? {})) {
-    if (!process.env[provider.api_key_env]) {
-      fail(
-        `providers.${name}.api_key_env`,
-        `environment variable ${provider.api_key_env} is not set`,
-      );
+}
+
+function lockedFields(file: BotFile, hasPersona: boolean): SettingField[] {
+  const locked: SettingField[] = [];
+  const keys: Array<[unknown, SettingField]> = [
+    [file.name, "name"],
+    [file.aliases, "aliases"],
+    [file.description, "description"],
+    [file.start_message, "startMessage"],
+    [file.timezone_offset_hours, "timezoneOffsetHours"],
+    [file.features, "features"],
+    [file.service_models?.classifier, "serviceModels.classifier"],
+    [file.service_models?.sticker_picker, "serviceModels.stickerPicker"],
+    [file.service_models?.vision, "serviceModels.vision"],
+    [file.service_models?.media_vision, "serviceModels.mediaVision"],
+    [file.service_models?.image, "serviceModels.image"],
+    [file.service_models?.tts, "serviceModels.tts"],
+  ];
+  for (const [value, field] of keys) {
+    if (value !== undefined) {
+      locked.push(field);
     }
   }
+  if (hasPersona) {
+    locked.push("persona");
+  }
+  if (file.models || file.default_model) {
+    locked.push("models", "defaultModel");
+  }
+  return locked;
 }
 
 export async function loadConfig(dir: string): Promise<BotConfig> {
@@ -162,6 +189,7 @@ export async function loadConfig(dir: string): Promise<BotConfig> {
     );
   }
 
+  const persona = await readText(dir, "persona.md");
   const service = file.service_models;
   const config: BotConfig = {
     name: file.name ?? base.name,
@@ -210,11 +238,12 @@ export async function loadConfig(dir: string): Promise<BotConfig> {
       image: service?.image ?? base.serviceModels.image,
       tts: { ...base.serviceModels.tts, ...service?.tts },
     },
-    persona: (await readText(dir, "persona.md")) ?? base.persona,
+    persona: persona ?? base.persona,
     decisionSteps: (await readText(dir, "decision.md")) ?? base.decisionSteps,
     stickers,
+    locked: lockedFields(file, persona !== undefined),
   };
 
-  checkModels(file, config);
+  checkModels(config);
   return config;
 }

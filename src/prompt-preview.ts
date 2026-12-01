@@ -1,6 +1,8 @@
 import { supportsTools } from "./ai/model-registry";
 import { buildSystemPrompt } from "./ai/prompts";
 import { setConfig, withTelegramName } from "./config";
+import { buildTextProtocolPrompt } from "./tools";
+import { isUnpromptedEnabled } from "./unprompted";
 import { ConfigError, loadConfig } from "./config/load";
 
 const dir = process.argv[2] ?? process.env.CONFIG_DIR ?? "config";
@@ -11,6 +13,7 @@ try {
 
   const tools = supportsTools(config.defaultModel);
   const group = { chatType: "supergroup", chatTitle: "Чат" };
+  const actions = tools ? "" : `\n\n${buildTextProtocolPrompt([])}`;
   const prompts: Array<[string, string]> = [
     [
       "личка",
@@ -20,7 +23,7 @@ try {
         chatType: "private",
         tools,
         textProtocol: !tools,
-      }),
+      }) + actions,
     ],
     [
       "группа",
@@ -30,9 +33,11 @@ try {
         ...group,
         tools,
         textProtocol: !tools,
-      }),
+      }) + actions,
     ],
-    [
+  ];
+  if (isUnpromptedEnabled(config)) {
+    prompts.push([
       "незваный",
       buildSystemPrompt({
         config,
@@ -42,8 +47,8 @@ try {
         tools: true,
         textProtocol: false,
       }),
-    ],
-  ];
+    ]);
+  }
 
   console.log(
     prompts

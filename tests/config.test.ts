@@ -99,15 +99,6 @@ test("model provider must be declared", async () => {
   await expect(loadConfig(dir)).rejects.toThrow(/nope/);
 });
 
-test("missing provider key env is a startup error", async () => {
-  delete process.env.TEST_MISSING_KEY;
-  const dir = await writeConfigDir({
-    "bot.yaml":
-      "providers:\n  y: { type: openai-compatible, base_url: https://example.test/v1, api_key_env: TEST_MISSING_KEY }\n",
-  });
-  await expect(loadConfig(dir)).rejects.toThrow(/TEST_MISSING_KEY/);
-});
-
 test("service models merge with defaults", async () => {
   const dir = await writeConfigDir({
     "bot.yaml":

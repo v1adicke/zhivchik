@@ -1,13 +1,74 @@
 import { join, resolve } from "node:path";
-import { loadConfig } from "./load";
+import {
+  applySettings,
+  loadSettings,
+  saveSettings,
+  type BotSettings,
+} from "../settings";
+import { ConfigError, loadConfig } from "./load";
 import type { BotConfig } from "./types";
 
+let fileConfig: BotConfig | null = null;
+let settings: BotSettings = {};
+let settingsPath = "data/settings.json";
+let telegramName = "";
 let current: BotConfig | null = null;
+
+function compose(): BotConfig {
+  if (!fileConfig) {
+    throw new Error("config is not loaded, call initConfig() first");
+  }
+  return withTelegramName(applySettings(fileConfig, settings), telegramName);
+}
+
+export function checkProviderKeys(config: BotConfig): void {
+  for (const [name, provider] of Object.entries(config.providers)) {
+    if (!process.env[provider.apiKeyEnv]) {
+      throw new ConfigError(
+        `bot.yaml: providers.${name}.api_key_env: переменная окружения ${provider.apiKeyEnv} не задана`,
+      );
+    }
+  }
+}
 
 export async function initConfig(
   dir = process.env.CONFIG_DIR ?? "config",
+  path = process.env.SETTINGS_FILE ?? "data/settings.json",
 ): Promise<BotConfig> {
-  current = await loadConfig(dir);
+  const loaded = await loadConfig(dir);
+  checkProviderKeys(loaded);
+  settings = await loadSettings(path);
+  settingsPath = path;
+  fileConfig = loaded;
+  current = compose();
+  return current;
+}
+
+export function setTelegramName(name: string): void {
+  telegramName = name;
+  current = compose();
+}
+
+export function getSettings(): BotSettings {
+  return settings;
+}
+
+export async function updateSettings(patch: BotSettings): Promise<BotConfig> {
+  const next: BotSettings = {
+    ...settings,
+    ...patch,
+    ...(patch.features
+      ? { features: { ...settings.features, ...patch.features } }
+      : {}),
+    ...(patch.serviceModels
+      ? {
+          serviceModels: { ...settings.serviceModels, ...patch.serviceModels },
+        }
+      : {}),
+  };
+  await saveSettings(settingsPath, next);
+  settings = next;
+  current = compose();
   return current;
 }
 

@@ -69,5 +69,6 @@ export function defaultConfig(): BotConfig {
     persona: "",
     decisionSteps: "",
     stickers: [],
+    locked: [],
   };
 }
