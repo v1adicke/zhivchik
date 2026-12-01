@@ -1,12 +1,8 @@
 services:
-  tgbot:
-    platform: linux/amd64
+  bot:
+    image: ghcr.io/v1adicke/persona-bot:1
     restart: unless-stopped
-    build:
-      context: .
-      dockerfile: Dockerfile
-    environment:
-      - NODE_ENV=production
-      - TELEGRAM_API_KEY=${TELEGRAM_API_KEY}
+    env_file: .env
     volumes:
+      - ./config:/app/config:ro
       - ./data:/app/data
