@@ -139,6 +139,18 @@ test("the project has a license and a changelog", async () => {
   expect(await read("CHANGELOG.md")).toContain("## 1.0.0");
 });
 
+test("the config guide describes the memory commands", async () => {
+  const guide = await read("CONFIG.md");
+  for (const command of ["memory:import", "memory:eval"]) {
+    expect(guide).toContain(command);
+  }
+});
+
+test("the changelog starts with the latest release", async () => {
+  const log = await read("CHANGELOG.md");
+  expect(log.match(/^## .*/m)?.[0]).toBe("## 1.2.0");
+});
+
 type Def = {
   type: string;
   shape?: Record<string, { _zod: { def: Def } }>;
