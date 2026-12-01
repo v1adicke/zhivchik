@@ -15,13 +15,16 @@ import {
   shouldSleep,
   startSleepScheduler,
   unlockChat,
+  writeSleep,
 } from "../src/memory";
 import { testConfig } from "./helpers";
 import {
   emptySleepResult,
   fakeEmbed,
+  meta,
   mockSleep,
   msg,
+  sampleWrite,
   seedChat,
 } from "./memory-helpers";
 
@@ -136,6 +139,36 @@ test("on sunday groups also refresh rare cards", async () => {
   expect(sleepKinds("1")).toEqual(["night", "refresh"]);
   expect(sleepKinds("2")).toEqual(["night"]);
   expect(lastNight()).toBe(sunday.toISOString());
+});
+
+test("the night embeds what still has no vector of the current model", async () => {
+  seedChat(1, 5);
+  const [episode] = writeSleep(
+    1,
+    sampleWrite(),
+    meta({ toMessageId: 5 }),
+  ).episodeIds;
+  seedChat(2, 5);
+  const [old] = writeSleep(
+    2,
+    sampleWrite(),
+    meta({ toMessageId: 5 }),
+  ).episodeIds;
+  getMemoryDb().run(
+    "INSERT INTO vectors (chat_id, ref, model, dims, vec) VALUES ('2', ?, 'old/model', 1, x'00000000')",
+    [`episode:${old}`],
+  );
+  const model = mockSleep(emptySleepResult());
+  await runNight(now, { model, embed: fakeEmbed });
+  expect(model.doGenerateCalls).toHaveLength(0);
+  const vectors = getMemoryDb()
+    .query("SELECT chat_id, ref, model FROM vectors ORDER BY chat_id")
+    .all();
+  const { provider, model: name } = getConfig().serviceModels.embedding;
+  expect(vectors).toEqual([
+    { chat_id: "1", ref: `episode:${episode}`, model: `${provider}/${name}` },
+    { chat_id: "2", ref: `episode:${old}`, model: `${provider}/${name}` },
+  ]);
 });
 
 test("the scheduler catches up a missed night at start", async () => {
