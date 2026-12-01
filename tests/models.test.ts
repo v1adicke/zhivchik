@@ -6,6 +6,7 @@ import {
   getChatModelId,
   getChatModels,
   getEmbeddingModel,
+  getProviderType,
   getImageModelId,
   getServiceModel,
   getTtsSettings,
@@ -180,4 +181,11 @@ test("embedding model defaults to openrouter qwen", () => {
   expect(typeof model === "string" ? model : model.modelId).toBe(
     "qwen/qwen3-embedding-8b",
   );
+});
+
+test("provider type comes from config, openrouter is built in", () => {
+  setConfig(testConfig({ providers }));
+  expect(getProviderType("openrouter")).toBe("openrouter");
+  expect(getProviderType("yandex")).toBe("openai-compatible");
+  expect(() => getProviderType("nope")).toThrow(/unknown provider "nope"/);
 });

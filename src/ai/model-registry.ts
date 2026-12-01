@@ -133,6 +133,19 @@ export function getServiceModel(kind: ServiceKind): LanguageModel {
   return resolveModel(getConfig().serviceModels[kind]);
 }
 
+export function getProviderType(
+  name: string,
+): "openrouter" | ProviderConfig["type"] {
+  if (name === "openrouter") {
+    return "openrouter";
+  }
+  const provider = getConfig().providers[name];
+  if (!provider) {
+    throw new Error(`unknown provider "${name}"`);
+  }
+  return provider.type;
+}
+
 export function getEmbeddingModel(): EmbeddingModel {
   const { provider: name, model } = getConfig().serviceModels.embedding;
   if (name === "openrouter") {
