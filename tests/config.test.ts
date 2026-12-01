@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { describeConfig } from "../src/config";
+import { defaultConfig } from "../src/config/defaults";
 import { loadConfig } from "../src/config/load";
 import { writeConfigDir } from "./helpers";
 
@@ -128,4 +130,20 @@ test("seed stickers get ready and seed", async () => {
     status: "ready",
     source: "seed",
   });
+});
+
+test("startup summary says where the config came from", async () => {
+  const missing = await describeConfig(
+    "/nonexistent/persona-bot-config",
+    defaultConfig(),
+  );
+  expect(missing).toContain("конфига нет");
+  const dir = await writeConfigDir({
+    "bot.yaml": "name: Саша\n",
+    "persona.md": "ЛОР",
+  });
+  const summary = await describeConfig(dir, await loadConfig(dir));
+  expect(summary).toContain("bot.yaml, persona.md");
+  expect(summary).toContain("имя «Саша»");
+  expect(summary).toContain("модель gemini-3.1-flash-lite");
 });
