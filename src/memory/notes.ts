@@ -73,13 +73,6 @@ export function pendingNotes(chatId: number | string): Note[] {
   return rows.map(fromRow);
 }
 
-export function clearPendingNotes(chatId: number | string): number {
-  return getMemoryDb().run(
-    "DELETE FROM notes WHERE chat_id = ? AND processed_by IS NULL",
-    [String(chatId)],
-  ).changes;
-}
-
 export function clearNotes(chatId: number | string): void {
   getMemoryDb().run("DELETE FROM notes WHERE chat_id = ?", [String(chatId)]);
 }

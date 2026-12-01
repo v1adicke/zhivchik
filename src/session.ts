@@ -221,35 +221,3 @@ export function toSavedMessage(
     editedDate: message.edit_date,
   };
 }
-
-export function buildReplyChain(
-  history: SavedMessage[],
-  startMessageId: number,
-  opts?: { maxDepth?: number },
-): SavedMessage[] {
-  const byId = new Map<number, SavedMessage>();
-  for (const msg of history) {
-    byId.set(msg.id, msg);
-  }
-
-  const maxDepth = opts?.maxDepth ?? 30;
-  const chain: SavedMessage[] = [];
-
-  let currentId: number | undefined = startMessageId;
-  const visited = new Set<number>();
-  for (let i = 0; i < maxDepth && currentId != null; i++) {
-    if (visited.has(currentId)) {
-      break;
-    }
-    visited.add(currentId);
-
-    const msg = byId.get(currentId);
-    if (!msg) {
-      break;
-    }
-    chain.push(msg);
-    currentId = msg.replyToMessageId;
-  }
-
-  return chain.reverse();
-}

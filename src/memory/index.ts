@@ -15,13 +15,7 @@ export {
   updateMessageMedia,
   type ChatParticipant,
 } from "./archive";
-export {
-  addNote,
-  clearNotes,
-  clearPendingNotes,
-  pendingNotes,
-  type Note,
-} from "./notes";
+export { addNote, clearNotes, pendingNotes, type Note } from "./notes";
 export { migrateJsonMemory } from "./migrate-json";
 export {
   personAliases,
