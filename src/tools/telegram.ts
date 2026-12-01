@@ -7,7 +7,11 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { getImageModelId, getTtsSettings } from "../ai/model-registry";
+import {
+  getImageModelId,
+  getOpenRouterKey,
+  getTtsSettings,
+} from "../ai/model-registry";
 import { getConfig } from "../config";
 import { addChatMemoryFact, rememberMessage } from "../memory";
 import { enrichMediaLabel, toSavedMessage } from "../session";
@@ -175,9 +179,9 @@ async function generateGeminiSpeech({
   text: string;
   instructions?: string;
 }): Promise<{ audio: Uint8Array; format: string }> {
-  const apiKey = process.env.OPENROUTER_API_KEY;
+  const apiKey = getOpenRouterKey();
   if (!apiKey) {
-    throw new Error("OPENROUTER_API_KEY is required for Gemini TTS.");
+    throw new Error("OpenRouter key is required for TTS.");
   }
 
   const input = instructions ? `${instructions}\n${text}` : text;
@@ -279,9 +283,9 @@ async function generateOpenRouterImage({
   prompt: string;
   sources?: ToolImage[];
 }): Promise<Uint8Array> {
-  const apiKey = process.env.OPENROUTER_API_KEY;
+  const apiKey = getOpenRouterKey();
   if (!apiKey) {
-    throw new Error("OPENROUTER_API_KEY is required for image generation.");
+    throw new Error("OpenRouter key is required for image generation.");
   }
 
   const response = await fetch("https://openrouter.ai/api/v1/images", {

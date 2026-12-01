@@ -129,13 +129,14 @@ test("startup summary says where the config came from", async () => {
   const missing = await describeConfig(
     "/nonexistent/persona-bot-config",
     defaultConfig(),
+    true,
   );
   expect(missing).toContain("конфига нет");
   const dir = await writeConfigDir({
     "bot.yaml": "name: Саша\n",
     "persona.md": "ЛОР",
   });
-  const summary = await describeConfig(dir, await loadConfig(dir));
+  const summary = await describeConfig(dir, await loadConfig(dir), true);
   expect(summary).toContain("bot.yaml, persona.md");
   expect(summary).toContain("имя «Саша»");
   expect(summary).toContain("модель gemini-3.1-flash-lite");
@@ -181,4 +182,15 @@ test("timezone in quarter hours", async () => {
     "bot.yaml": "timezone_offset_hours: 5.3\n",
   });
   await expect(loadConfig(bad)).rejects.toThrow(/timezone_offset_hours/);
+});
+
+test("startup summary warns about a missing openrouter key", async () => {
+  const dir = await writeConfigDir({ "bot.yaml": "name: Саша\n" });
+  const config = await loadConfig(dir);
+  expect(await describeConfig(dir, config, false)).toContain(
+    "ключ OpenRouter не задан",
+  );
+  expect(await describeConfig(dir, config, true)).not.toContain(
+    "ключ OpenRouter",
+  );
 });

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { generateText } from "ai";
+import { join } from "node:path";
 import {
   getChatModel,
   getChatModelId,
@@ -10,9 +11,9 @@ import {
   supportsTools,
   supportsVision,
 } from "../src/ai/model-registry";
-import { setConfig } from "../src/config";
+import { initConfig, setConfig, updateSettings } from "../src/config";
 import type { ModelConfig } from "../src/config/types";
-import { restoreEnvAfterAll, testConfig } from "./helpers";
+import { restoreEnvAfterAll, testConfig, writeConfigDir } from "./helpers";
 
 restoreEnvAfterAll(["TEST_Y_KEY", "OPENROUTER_API_KEY"]);
 
@@ -130,4 +131,22 @@ test("image and tts models come from config", () => {
   );
   expect(getImageModelId()).toBe("x/image");
   expect(getTtsSettings()).toEqual({ model: "x/tts", voice: "Voice" });
+});
+
+test("settings key is used when env has none, env wins otherwise", async () => {
+  delete process.env.OPENROUTER_API_KEY;
+  const dir = await writeConfigDir({});
+  await initConfig(dir, join(dir, "settings.json"));
+  await updateSettings({ openrouterApiKey: "from-settings" });
+  await generateText({
+    model: getChatModel("gemini-3.1-flash-lite"),
+    prompt: "hi",
+  });
+  expect(last.headers.get("authorization")).toBe("Bearer from-settings");
+  process.env.OPENROUTER_API_KEY = "from-env";
+  await generateText({
+    model: getChatModel("gemini-3.1-flash-lite"),
+    prompt: "hi",
+  });
+  expect(last.headers.get("authorization")).toBe("Bearer from-env");
 });

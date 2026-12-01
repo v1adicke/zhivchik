@@ -95,6 +95,7 @@ const CONFIG_FILES = [
 export async function describeConfig(
   dir: string,
   config: BotConfig,
+  hasKey: boolean,
 ): Promise<string> {
   const found: string[] = [];
   for (const name of CONFIG_FILES) {
@@ -102,10 +103,13 @@ export async function describeConfig(
       found.push(name);
     }
   }
-  if (found.length === 0) {
-    return `[config] в ${resolve(dir)} конфига нет, работаю на умолчаниях`;
-  }
-  return `[config] ${resolve(dir)}: ${found.join(", ")}; имя «${config.name}», модель ${config.defaultModel}`;
+  const summary =
+    found.length === 0
+      ? `[config] в ${resolve(dir)} конфига нет, работаю на умолчаниях`
+      : `[config] ${resolve(dir)}: ${found.join(", ")}; имя «${config.name}», модель ${config.defaultModel}`;
+  return hasKey
+    ? summary
+    : `${summary}\n[config] ключ OpenRouter не задан, задай его в /setup`;
 }
 
 // стикеры бывают только из stickers.json или выученные в чате

@@ -7,11 +7,13 @@ import { initializeTelemetry, shutdownTelemetry } from "./telemetry";
 import {
   describeConfig,
   getConfig,
+  getSettings,
   initConfig,
   setTelegramName,
 } from "./config";
 import { parseAdminIds } from "./admin";
 import { ConfigError } from "./config/load";
+import { openRouterKey } from "./settings";
 import { flushMemory, rememberChatMeta, rememberMessage } from "./memory";
 import { initial, toSavedMessage } from "./session";
 import { fileSessionStorage } from "./session-storage";
@@ -53,7 +55,13 @@ try {
 const bot = new Bot<MyContext>(token);
 await bot.init();
 setTelegramName(bot.botInfo.first_name);
-console.log(await describeConfig(configDir, getConfig()));
+console.log(
+  await describeConfig(
+    configDir,
+    getConfig(),
+    Boolean(openRouterKey(getSettings())),
+  ),
+);
 
 // без своего обработчика grammY на первой же ошибке останавливает polling
 bot.catch((error) => {

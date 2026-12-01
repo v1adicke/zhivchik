@@ -1,8 +1,9 @@
 import type { LanguageModel } from "ai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
-import { getConfig } from "../config";
+import { getConfig, getSettings } from "../config";
 import type { ModelConfig, ServiceModelConfig } from "../config/types";
+import { openRouterKey } from "../settings";
 
 type ServiceModelKind =
   | "classifier"
@@ -10,9 +11,24 @@ type ServiceModelKind =
   | "vision"
   | "mediaVision";
 
-// ключ OpenRouter провайдер берёт из OPENROUTER_API_KEY в момент запроса
-const openrouter = createOpenRouter();
+let openrouter: {
+  key: string | undefined;
+  provider: ReturnType<typeof createOpenRouter>;
+} | null = null;
 const compatible = new Map<string, ReturnType<typeof createOpenAICompatible>>();
+
+export function getOpenRouterKey(): string | undefined {
+  return openRouterKey(getSettings());
+}
+
+// ключ может появиться позже, через /setup, поэтому провайдер пересоздаётся
+function openRouterProvider(): ReturnType<typeof createOpenRouter> {
+  const key = getOpenRouterKey();
+  if (!openrouter || openrouter.key !== key) {
+    openrouter = { key, provider: createOpenRouter({ apiKey: key }) };
+  }
+  return openrouter.provider;
+}
 
 function openRouterExtraBody(
   model: ServiceModelConfig,
@@ -35,7 +51,7 @@ function openRouterExtraBody(
 
 function resolveModel(model: ServiceModelConfig): LanguageModel {
   if (model.provider === "openrouter") {
-    return openrouter.chat(model.model, {
+    return openRouterProvider().chat(model.model, {
       extraBody: openRouterExtraBody(model),
     });
   }
