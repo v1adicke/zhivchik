@@ -31,11 +31,10 @@ const {
   getDigest,
   getMemoryDb,
   lastSleep,
-  pendingNotes,
   setSleepDeps,
   writeSleep,
 } = await import("../src/memory");
-const { emptySleepResult, meta, mockSleep, sampleWrite, seedChat } =
+const { emptySleepResult, emptyWrite, meta, mockSleep, sampleWrite, seedChat } =
   await import("./memory-helpers");
 
 const CHAT = 5;
@@ -148,6 +147,12 @@ test("clearmemory also clears notes, mentions and forgets", async () => {
   seedMemory();
   const db = getMemoryDb();
   addNote({ chatId: CHAT, kind: "remember", text: "помни про пельмени" });
+  const done = addNote({ chatId: CHAT, kind: "remember", text: "про тесто" });
+  writeSleep(
+    CHAT,
+    { ...emptyWrite(), notesDone: [done.id] },
+    meta({ fromMessageId: 6, toMessageId: 6 }),
+  );
   db.run("INSERT INTO mentions (chat_id, ref, at) VALUES (?, ?, ?)", [
     String(CHAT),
     "episode:1",
@@ -159,13 +164,13 @@ test("clearmemory also clears notes, mentions and forgets", async () => {
     "2026-11-01",
   ]);
   await say("/clearmemory");
-  expect(pendingNotes(CHAT)).toEqual([]);
   const count = (table: string) =>
     (
       db
         .query(`SELECT COUNT(*) AS n FROM ${table} WHERE chat_id = ?`)
         .get(String(CHAT)) as { n: number }
     ).n;
+  expect(count("notes")).toBe(0);
   expect(count("mentions")).toBe(0);
   expect(count("forgets")).toBe(0);
 });

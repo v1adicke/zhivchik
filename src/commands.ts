@@ -5,7 +5,7 @@ import { getConfig } from "./config";
 import {
   activeCard,
   clearDerived,
-  clearPendingNotes,
+  clearNotes,
   countDerived,
   countMessages,
   getDigest,
@@ -70,7 +70,7 @@ botCommands.command("clearmemory", "Стереть память чата", async
     return;
   }
   clearDerived(ctx.chat.id);
-  clearPendingNotes(ctx.chat.id);
+  clearNotes(ctx.chat.id);
   await ctx.reply("память чата стерта, архив на месте");
 });
 

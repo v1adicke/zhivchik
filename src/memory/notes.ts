@@ -79,3 +79,7 @@ export function clearPendingNotes(chatId: number | string): number {
     [String(chatId)],
   ).changes;
 }
+
+export function clearNotes(chatId: number | string): void {
+  getMemoryDb().run("DELETE FROM notes WHERE chat_id = ?", [String(chatId)]);
+}
