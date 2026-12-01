@@ -61,6 +61,14 @@ export type MemoryWrite = {
   aliases: { personId: number; alias: string }[];
   digest?: string;
   notesDone: number[];
+  forgotten: {
+    noteId: number;
+    authorId?: number;
+    cardLineIds: number[];
+    loreIds: number[];
+    episodeIds: number[];
+    summary: string;
+  }[];
 };
 
 export type SleepMeta = {

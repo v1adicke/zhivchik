@@ -59,6 +59,14 @@ export const monthSummarySchema = z.object({
   tags: z.array(z.string()),
 });
 
+export const forgottenSchema = z.object({
+  noteId: z.number().describe("id заметки «забыть»"),
+  cardLineIds: z.array(z.number()),
+  loreIds: z.array(z.number()),
+  episodeIds: z.array(z.number()),
+  summary: z.string().describe("суть забытого в одной короткой фразе"),
+});
+
 export const sleepResultSchema = z.object({
   episodes: z.array(episodeSchema),
   cardLines: z.object({
@@ -72,6 +80,7 @@ export const sleepResultSchema = z.object({
   aliases: z.array(aliasSchema),
   monthSummary: monthSummarySchema.optional(),
   notesDone: z.array(z.number()),
+  forgotten: z.array(forgottenSchema),
   digest: z.string(),
 });
 

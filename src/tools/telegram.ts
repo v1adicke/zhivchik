@@ -102,9 +102,9 @@ export const TELEGRAM_TOOL_DEFINITIONS = [
     suppressesTextResponse: true,
   },
   {
-    name: "rememberChatFact",
+    name: "noteForMemory",
     description:
-      "Persist a stable fact about this chat for future smart-model sessions.",
+      "Note a request to remember or forget something. Call only when someone asks directly to remember or forget it.",
     suppressesTextResponse: false,
   },
   {
@@ -135,6 +135,8 @@ export type TelegramToolContext = {
   chatId: number | string;
   messageId: number;
   messageThreadId?: number;
+  /** Кто написал сообщение: заметки памяти хранят автора просьбы. */
+  fromId?: number;
   images?: ToolImage[];
   /** Куда тулы складывают отложенные действия. */
   outbox?: TelegramOutbox;
@@ -270,6 +272,7 @@ export function createTelegramTools({
   chatId,
   messageId,
   messageThreadId,
+  fromId,
   images,
   outbox,
   stickerCandidates = [],
@@ -364,19 +367,24 @@ export function createTelegramTools({
       },
     }),
 
-    rememberChatFact: tool({
+    noteForMemory: tool({
       description:
-        "Persist a stable fact about this chat for future smart-model sessions. Use only for durable preferences, recurring context, names, decisions, or project facts. Do not store one-off messages.",
+        "Note a request to remember or forget something, to be handled in the chat's nightly memory update. Call only when someone asks directly to remember or forget it. Do not use it for facts nobody asked to remember or for one-off messages.",
       inputSchema: z.object({
-        fact: z
+        kind: z
+          .enum(["remember", "forget"])
+          .describe("remember to keep something, forget to drop it."),
+        text: z
           .string()
           .min(3)
           .max(500)
-          .describe("A concise stable fact to remember for this chat."),
+          .describe(
+            "A concise statement of what to remember or forget, in the words of the request.",
+          ),
       }),
-      execute: async ({ fact }) => {
-        const saved = addNote({ chatId, kind: "remember", text: fact });
-        return { ok: true, id: saved.id, fact: saved.text };
+      execute: async ({ kind, text }) => {
+        const saved = addNote({ chatId, kind, text, authorId: fromId });
+        return { ok: true, id: saved.id, kind: saved.kind, text: saved.text };
       },
     }),
 

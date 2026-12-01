@@ -302,6 +302,7 @@ export async function handleMessage(ctx: MyContext): Promise<void> {
       chatId: ctx.chat.id,
       messageId: ctx.msg.message_id,
       messageThreadId: ctx.msg.message_thread_id,
+      fromId: userMessage.from?.id,
       images: collectedImages,
       outbox,
       stickerCandidates,

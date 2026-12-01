@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
-import { indexTerms } from "../text-search";
+import { indexTerms, searchTerms } from "../text-search";
 import { getMemoryDb } from "./db";
+import { pendingNotes } from "./notes";
 import { addAlias, personName } from "./people";
 import { invalidateVectorCache } from "./vector-cache";
 import type {
@@ -182,6 +183,44 @@ function closeItems(
   }
 }
 
+/** Закрывает записи как забытые и возвращает сообщения, на которые они ссылались. */
+function forgetItems(
+  db: Database,
+  table: "people_lines" | "lore",
+  chatId: string,
+  ids: number[],
+  sleepId: number,
+  date: string,
+): number[] {
+  return ids.flatMap((id) => {
+    const row = db
+      .query(`SELECT message_ids FROM ${table} WHERE id = ? AND chat_id = ?`)
+      .get(id, chatId) as { message_ids: string } | null;
+    db.run(
+      `UPDATE ${table} SET until = COALESCE(until, ?),
+         closed_by = COALESCE(closed_by, ?), close_reason = 'forgotten'
+       WHERE id = ? AND chat_id = ?`,
+      [date, sleepId, id, chatId],
+    );
+    return row ? (JSON.parse(row.message_ids) as number[]) : [];
+  });
+}
+
+function forgetEpisodes(db: Database, chatId: string, ids: number[]): number[] {
+  return ids.flatMap((id) => {
+    const row = db
+      .query("SELECT quotes FROM episodes WHERE id = ? AND chat_id = ?")
+      .get(id, chatId) as { quotes: string } | null;
+    db.run("UPDATE episodes SET forgotten = 1 WHERE id = ? AND chat_id = ?", [
+      id,
+      chatId,
+    ]);
+    return row
+      ? (JSON.parse(row.quotes) as Episode["quotes"]).map((q) => q.messageId)
+      : [];
+  });
+}
+
 /** Одна транзакция: если что-то не так, от сна не остаётся ничего. */
 export function writeSleep(
   chatId: number | string,
@@ -203,6 +242,19 @@ export function writeSleep(
       "lore",
       key,
       write.lore.close.map((c) => c.id),
+    );
+
+    assertOwned(
+      db,
+      "people_lines",
+      key,
+      write.forgotten.flatMap((f) => f.cardLineIds),
+    );
+    assertOwned(
+      db,
+      "lore",
+      key,
+      write.forgotten.flatMap((f) => f.loreIds),
     );
 
     const now = new Date().toISOString();
@@ -349,6 +401,43 @@ export function writeSleep(
       ]);
     }
 
+    for (const entry of write.forgotten) {
+      const hidden = [
+        ...forgetItems(
+          db,
+          "people_lines",
+          key,
+          entry.cardLineIds,
+          sleepId,
+          meta.date,
+        ),
+        ...forgetItems(db, "lore", key, entry.loreIds, sleepId, meta.date),
+        ...forgetEpisodes(db, key, entry.episodeIds),
+      ];
+      for (const id of hidden) {
+        db.run("UPDATE messages SET hidden = 1 WHERE chat_id = ? AND id = ?", [
+          key,
+          id,
+        ]);
+      }
+      db.run(
+        `INSERT INTO forgets (chat_id, text, author_id, created_at, sleep_id)
+         VALUES (?, ?, ?, ?, ?)`,
+        [key, entry.summary, entry.authorId ?? null, now, sleepId],
+      );
+      db.run("UPDATE notes SET processed_by = ? WHERE id = ? AND chat_id = ?", [
+        sleepId,
+        entry.noteId,
+        key,
+      ]);
+    }
+    if (write.forgotten.length) {
+      db.run("DELETE FROM digests WHERE chat_id = ? AND created_by <> ?", [
+        key,
+        sleepId,
+      ]);
+    }
+
     return { sleepId, episodeIds, loreIds };
   })();
 }
@@ -427,7 +516,8 @@ export function undoLastSleep(chatId: number | string): boolean {
       );
     }
     db.run(
-      "UPDATE notes SET processed_by = NULL WHERE processed_by = ? AND chat_id = ?",
+      `UPDATE notes SET processed_by = NULL
+       WHERE processed_by = ? AND chat_id = ? AND kind = 'remember'`,
       [id, key],
     );
     db.run("DELETE FROM sleeps WHERE id = ?", [id]);
@@ -495,7 +585,7 @@ export function getDigest(chatId: number | string): string | undefined {
 
 export function getEpisode(id: number): Episode | undefined {
   const row = getMemoryDb()
-    .query("SELECT * FROM episodes WHERE id = ?")
+    .query("SELECT * FROM episodes WHERE id = ? AND forgotten = 0")
     .get(id) as EpisodeRow | null;
   return row ? episodeFromRow(row) : undefined;
 }
@@ -519,7 +609,9 @@ export function countDerived(chatId: number | string): {
     people: count(
       "SELECT COUNT(DISTINCT person_id) AS n FROM people_lines WHERE chat_id = ? AND closed_by IS NULL",
     ),
-    episodes: count("SELECT COUNT(*) AS n FROM episodes WHERE chat_id = ?"),
+    episodes: count(
+      "SELECT COUNT(*) AS n FROM episodes WHERE chat_id = ? AND forgotten = 0",
+    ),
     lore: count(
       "SELECT COUNT(*) AS n FROM lore WHERE chat_id = ? AND closed_by IS NULL",
     ),
@@ -553,6 +645,7 @@ export function monthEpisodes(
   const rows = getMemoryDb()
     .query(
       `SELECT * FROM episodes WHERE chat_id = ? AND date >= ? AND date <= ?
+         AND forgotten = 0
        ORDER BY date, id`,
     )
     .all(chatKey(chatId), `${month}-01`, `${month}-31`) as EpisodeRow[];
@@ -605,7 +698,7 @@ export function searchEpisodes(
       `SELECT e.*, -bm25(episodes_fts, 4.0, 3.0, 2.0, 1.0) AS rank
        FROM episodes_fts
        CROSS JOIN episodes e ON e.id = episodes_fts.rowid
-       WHERE episodes_fts MATCH ?1 AND e.chat_id = ?2
+       WHERE episodes_fts MATCH ?1 AND e.chat_id = ?2 AND e.forgotten = 0
          AND e.date >= ?3 AND e.date <= ?4
        ORDER BY rank DESC, e.id DESC
        LIMIT ?5`,
@@ -666,4 +759,82 @@ export function searchCardLines(
       return terms.some((term) => stems.has(term));
     })
     .map(cardFromRow);
+}
+
+/** Строки по id в этом чате, действующие и закрытые, чтобы проверить права на них. */
+export function cardLinesByIds(
+  chatId: number | string,
+  ids: number[],
+): CardLine[] {
+  const query = getMemoryDb().query(
+    "SELECT * FROM people_lines WHERE id = ? AND chat_id = ?",
+  );
+  return ids.flatMap((id) => {
+    const row = query.get(id, chatKey(chatId)) as CardRow | null;
+    return row ? [cardFromRow(row)] : [];
+  });
+}
+
+export function loreByIds(chatId: number | string, ids: number[]): LoreItem[] {
+  const query = getMemoryDb().query(
+    "SELECT * FROM lore WHERE id = ? AND chat_id = ?",
+  );
+  return ids.flatMap((id) => {
+    const row = query.get(id, chatKey(chatId)) as LoreRow | null;
+    return row ? [loreFromRow(row)] : [];
+  });
+}
+
+export function episodesByIds(
+  chatId: number | string,
+  ids: number[],
+): Episode[] {
+  const query = getMemoryDb().query(
+    "SELECT * FROM episodes WHERE id = ? AND chat_id = ? AND forgotten = 0",
+  );
+  return ids.flatMap((id) => {
+    const row = query.get(id, chatKey(chatId)) as EpisodeRow | null;
+    return row ? [episodeFromRow(row)] : [];
+  });
+}
+
+const FORGET_FOUND = 50;
+
+/**
+ * Записи, которые просьбы «забудь» без сна уже скрывают: refs `episode:`,
+ * `lore:` и `card:`. Права те же, что у сна: админ скрывает все, остальные
+ * свои строки карточки и лор о себе, эпизоды только админ.
+ */
+export function pendingForgetHides(
+  chatId: number | string,
+  isAdmin: (id: number) => boolean,
+): Set<string> {
+  const key = chatKey(chatId);
+  const refs = new Set<string>();
+  for (const note of pendingNotes(key)) {
+    if (note.kind !== "forget") {
+      continue;
+    }
+    const terms = searchTerms(note.text);
+    const admin = note.authorId !== undefined && isAdmin(note.authorId);
+    const mine = (id: Subject) => admin || id === note.authorId;
+    for (const line of searchCardLines(key, terms)) {
+      if (mine(line.personId)) {
+        refs.add(`card:${line.id}`);
+      }
+    }
+    for (const { item } of searchLore(key, terms, { limit: FORGET_FOUND })) {
+      if (mine(item.subject)) {
+        refs.add(`lore:${item.id}`);
+      }
+    }
+    if (admin) {
+      for (const { episode } of searchEpisodes(key, terms, {
+        limit: FORGET_FOUND,
+      })) {
+        refs.add(`episode:${episode.id}`);
+      }
+    }
+  }
+  return refs;
 }

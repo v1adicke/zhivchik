@@ -15,7 +15,8 @@ import {
   writeSleep,
   type MemoryBlock,
 } from "../src/memory";
-import { MEMORY_RULES } from "../src/memory/prompts";
+import { MEMORY_RULES, SLEEP_RULES } from "../src/memory/prompts";
+import { buildTextProtocolPrompt } from "../src/tools/text-protocol";
 import { getSessionModelId, initial } from "../src/session";
 import { testConfig } from "./helpers";
 import { meta, msg, sampleWrite, writeWithEpisodes } from "./memory-helpers";
@@ -306,4 +307,9 @@ test("recall hears the message the target replies to", async () => {
   } finally {
     closeMemoryDb();
   }
+});
+
+test("the sleep rules and the text protocol know how to forget", () => {
+  expect(SLEEP_RULES).toContain("forgotten");
+  expect(buildTextProtocolPrompt([])).toContain("[[забыть:");
 });

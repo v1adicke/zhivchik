@@ -212,6 +212,9 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE chats ADD COLUMN import_lock_at TEXT;
   CREATE INDEX messages_author ON messages (chat_id, from_id);
   `,
+  `
+  ALTER TABLE episodes ADD COLUMN forgotten INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 let current: Database | undefined;

@@ -42,8 +42,11 @@ import {
 } from "./schema";
 import {
   activeCard,
+  cardLinesByIds,
+  episodesByIds,
   forgetList,
   getDigest,
+  loreByIds,
   lastSleptMessageId,
   monthEpisodes,
   ownedIds,
@@ -58,7 +61,7 @@ import {
   messageDay,
   splitByDays,
 } from "./transcript";
-import type { LoreItem, MemoryWrite } from "./types";
+import type { LoreItem, MemoryWrite, Subject } from "./types";
 import { defaultEmbed, embedItems, type EmbedFn } from "./vectors";
 
 export const SLEEP_CHUNK_CHARS = 300_000;
@@ -235,12 +238,14 @@ function gatherContext(
   deps: Deps,
 ): PartContext {
   const notes = pendingNotes(chatId);
+  const forgetNotes = notes.filter((note) => note.kind === "forget");
   const texts = part
     .map((message) => [message.text, message.media].filter(Boolean).join(" "))
     .join("\n");
   const authors = part
     .filter((message) => !message.isFromMe && message.fromId !== undefined)
     .map((message) => message.fromId!);
+  const forgetters = forgetNotes.flatMap((note) => note.authorId ?? []);
   const named = resolvePeople(
     chatId,
     [texts, ...notes.map((note) => note.text)].join("\n"),
@@ -251,7 +256,10 @@ function gatherContext(
     tzOffset(),
   );
   const lore = new Map<number, LoreItem>();
-  for (const { item } of searchLore(chatId, searchTerms(texts), {
+  const loreTerms = searchTerms(
+    [texts, ...forgetNotes.map((note) => note.text)].join("\n"),
+  );
+  for (const { item } of searchLore(chatId, loreTerms, {
     limit: LORE_FOUND,
   })) {
     lore.set(item.id, item);
@@ -261,7 +269,7 @@ function gatherContext(
   }
 
   return {
-    people: [...new Set([...authors, ...named])].map((id) =>
+    people: [...new Set([...authors, ...named, ...forgetters])].map((id) =>
       personFor(chatId, id),
     ),
     lore: [...lore.values()].sort((a, b) => a.id - b.id),
@@ -494,6 +502,61 @@ function monthSummary(
   ];
 }
 
+/**
+ * Что из просьб «забудь» можно выполнить: админ забывает все, остальные
+ * свои строки карточки и лор о себе, эпизоды только админ. Модели не верим.
+ */
+function checkForgotten(
+  chatId: string,
+  check: Checker,
+  result: SleepResult,
+  notes: SleepInput["notes"],
+): { forgotten: MemoryWrite["forgotten"]; done: number[] } {
+  const pending = new Map(
+    notes.filter((note) => note.kind === "forget").map((n) => [n.id, n]),
+  );
+  const forgotten: MemoryWrite["forgotten"] = [];
+  const done: number[] = [];
+  for (const entry of result.forgotten) {
+    const note = pending.get(entry.noteId);
+    if (!note || done.includes(note.id)) {
+      check.drop(`забывание заметки ${entry.noteId} выкинуто: ее нет`);
+      continue;
+    }
+    done.push(note.id);
+    const mine = (id: Subject) => note.admin || id === note.authorId;
+    const cardLineIds = cardLinesByIds(chatId, entry.cardLineIds)
+      .filter((line) => mine(line.personId))
+      .map((line) => line.id);
+    const loreIds = loreByIds(chatId, entry.loreIds)
+      .filter((item) => mine(item.subject))
+      .map((item) => item.id);
+    const episodeIds = note.admin
+      ? episodesByIds(chatId, entry.episodeIds).map((episode) => episode.id)
+      : [];
+    const asked = new Set([
+      ...entry.cardLineIds.map((id) => `card:${id}`),
+      ...entry.loreIds.map((id) => `lore:${id}`),
+      ...entry.episodeIds.map((id) => `episode:${id}`),
+    ]);
+    const allowed = cardLineIds.length + loreIds.length + episodeIds.length;
+    if (allowed < asked.size) {
+      check.drop(`заметка ${note.id}: часть записей забыть нельзя`);
+    }
+    if (allowed > 0 || note.admin) {
+      forgotten.push({
+        noteId: note.id,
+        authorId: note.authorId,
+        cardLineIds,
+        loreIds,
+        episodeIds,
+        summary: entry.summary.trim() || note.text,
+      });
+    }
+  }
+  return { forgotten, done };
+}
+
 function checkResult(
   chatId: string,
   part: SavedMessage[],
@@ -551,6 +614,7 @@ function checkResult(
       .filter((note) => note.kind === "remember")
       .map((note) => note.id),
   );
+  const forgotten = checkForgotten(chatId, check, result, context.notes);
   const digest = result.digest.trim();
 
   return {
@@ -565,7 +629,11 @@ function checkResult(
     },
     aliases: cards.aliases,
     digest: lastPart && digest ? digest : undefined,
-    notesDone: result.notesDone.filter((id) => remember.has(id)),
+    notesDone: [
+      ...result.notesDone.filter((id) => remember.has(id)),
+      ...forgotten.done,
+    ],
+    forgotten: forgotten.forgotten,
   };
 }
 
@@ -755,6 +823,7 @@ export async function refreshRareCards(
         ...cards,
         lore: { add: [], close: [] },
         notesDone: [],
+        forgotten: [],
       },
       {
         kind: "refresh",

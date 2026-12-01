@@ -47,6 +47,7 @@ export function emptyWrite(): MemoryWrite {
     lore: { add: [], close: [] },
     aliases: [],
     notesDone: [],
+    forgotten: [],
   };
 }
 
@@ -179,6 +180,7 @@ export function emptySleepResult(): SleepResult {
     lore: { add: [], close: [] },
     aliases: [],
     notesDone: [],
+    forgotten: [],
     digest: "выжимка",
   };
 }

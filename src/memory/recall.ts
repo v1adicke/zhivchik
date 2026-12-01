@@ -1,3 +1,4 @@
+import { isAdminId } from "../admin";
 import { getConfig } from "../config";
 import type { SavedMessage } from "../session";
 import { indexTerms, normalizeText, searchTerms } from "../text-search";
@@ -13,6 +14,7 @@ import {
   getEpisode,
   getLoreItem,
   lastSleptMessageId,
+  pendingForgetHides,
   searchEpisodes,
   searchLore,
 } from "./store";
@@ -225,6 +227,7 @@ function cardsFor(
   chatId: string,
   input: RecallInput,
   named: number[],
+  hidden: Set<string>,
 ): MemoryBlock["cards"] {
   const ids = new Set(
     [input.speakerId, input.addresseeId, ...named].filter(
@@ -238,6 +241,7 @@ function cardsFor(
     }
     const lines = activeCard(chatId, id)
       .filter((line) => !line.sensitive || id === input.speakerId)
+      .filter((line) => !hidden.has(`card:${line.id}`))
       .slice(-CARD_LINES)
       .map((line) => line.text);
     if (lines.length) {
@@ -275,9 +279,14 @@ function pickItems(sorted: Scored[]): Scored[] {
 
 export async function recallMemory(
   input: RecallInput,
-  opts: { embed?: EmbedFn; channels?: { fts: boolean; vector: boolean } } = {},
+  opts: {
+    embed?: EmbedFn;
+    channels?: { fts: boolean; vector: boolean };
+    isAdmin?: (userId: number) => boolean;
+  } = {},
 ): Promise<MemoryBlock> {
   const key = String(input.chatId);
+  const hidden = pendingForgetHides(key, opts.isAdmin ?? isAdminId);
   const channels = opts.channels ?? { fts: true, vector: true };
   const tz = getConfig().timezoneOffsetHours;
 
@@ -363,7 +372,12 @@ export async function recallMemory(
   );
   const todayTime = Date.parse(today);
   const passed: Scored[] = [...candidates.values()]
-    .filter((c) => !mentioned.has(c.entry.ref) && allowed(c.entry, input))
+    .filter(
+      (c) =>
+        !mentioned.has(c.entry.ref) &&
+        !hidden.has(c.entry.ref) &&
+        allowed(c.entry, input),
+    )
     .flatMap((candidate) => {
       const reason = reasonFor(candidate);
       if (!reason) {
@@ -402,7 +416,7 @@ export async function recallMemory(
   const notes = pendingNotes(key);
   const block: MemoryBlock = {
     digest: getDigest(key),
-    cards: cardsFor(key, input, named),
+    cards: cardsFor(key, input, named, hidden),
     items,
     today: terms.length
       ? searchArchive(key, terms, {

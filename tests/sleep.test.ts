@@ -114,6 +114,7 @@ function validResult(): SleepResult {
     },
     aliases: [{ personId: 8, alias: "Борян" }],
     notesDone: [],
+    forgotten: [],
     digest: "В чате Аня, Боря и Вера, в ходу пельмени.",
   };
 }

@@ -16,7 +16,7 @@ import { TELEGRAM_REACTIONS, type TelegramToolContext } from "./telegram";
  * результат (поиск стикеров), потребовало бы второго запроса.
  */
 const MARKER_PATTERN =
-  /\[\[\s*(стикер|реакция|запомнить)\s*:\s*([^\]]+?)\s*\]\]/gu;
+  /\[\[\s*(стикер|реакция|запомнить|забыть)\s*:\s*([^\]]+?)\s*\]\]/gu;
 
 const REACTIONS = new Set<string>(TELEGRAM_REACTIONS);
 
@@ -25,7 +25,8 @@ export function buildTextProtocolPrompt(stickers: StickerEntry[]): string {
     "[ДЕЙСТВИЯ]",
     "Кроме обычного текста ты можешь совершить действие — для этого напиши в ответе особую строку. Из сообщения она вырезается, собеседник её не увидит.",
     "[[реакция: 👍]] — поставить реакцию на сообщение собеседника. Сочетается с текстом.",
-    "[[запомнить: факт]] — запомнить про этот чат что-то устойчивое: имена, привычки, договорённости. Не для разовых реплик.",
+    "[[запомнить: факт]] — запомнить про этот чат что-то устойчивое: имена, привычки, договорённости. Только если об этом прямо попросили, не для разовых реплик.",
+    "[[забыть: о чём]] — забыть что-то, если об этом прямо попросили.",
   ];
 
   if (stickers.length > 0) {
@@ -99,12 +100,17 @@ async function applyMarker(
     return;
   }
 
-  if (marker.kind === "запомнить") {
-    const fact = marker.value;
-    if (fact.length < 3 || fact.length > 500) {
+  if (marker.kind === "запомнить" || marker.kind === "забыть") {
+    const text = marker.value;
+    if (text.length < 3 || text.length > 500) {
       return;
     }
-    addNote({ chatId, kind: "remember", text: fact });
+    addNote({
+      chatId,
+      kind: marker.kind === "запомнить" ? "remember" : "forget",
+      text,
+      authorId: context.fromId,
+    });
     return;
   }
 
