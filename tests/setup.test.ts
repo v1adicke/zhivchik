@@ -163,3 +163,11 @@ test("gate keeps an unconfigured bot quiet", async () => {
   await setupGate()(ctx(9, "/setup"), next);
   expect(nexts).toBe(1);
 });
+
+test("a long persona pasted as text must come as a file", () => {
+  const long = "x".repeat(4000);
+  expect(() => parseSetupValue("persona", long)).toThrow(/файлом/);
+  expect(parseSetupValue("persona", long, { fromFile: true })).toEqual({
+    persona: long,
+  });
+});

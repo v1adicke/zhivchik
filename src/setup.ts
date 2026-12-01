@@ -123,7 +123,11 @@ function normalize(text: string): string {
     .trim();
 }
 
-export function parseSetupValue(field: TextField, text: string): BotSettings {
+export function parseSetupValue(
+  field: TextField,
+  text: string,
+  { fromFile = false }: { fromFile?: boolean } = {},
+): BotSettings {
   const value = normalize(text);
   if (!value) {
     throw new SetupError("Пустое значение не сохранил");
@@ -155,6 +159,11 @@ export function parseSetupValue(field: TextField, text: string): BotSettings {
       return { timezoneOffsetHours: hours };
     }
     case "persona":
+      if (!fromFile && value.length >= 4000) {
+        throw new SetupError(
+          "Telegram режет длинные сообщения, пришли персону файлом .txt",
+        );
+      }
       if (Buffer.byteLength(value) > PERSONA_LIMIT) {
         throw new SetupError("Персона длиннее 32 КБ");
       }
@@ -418,10 +427,9 @@ export function registerSetup(bot: Bot<MyContext>): void {
     }
 
     try {
-      const text =
-        field === "persona"
-          ? ((await readPersonaFile(ctx)) ?? ctx.msg.text ?? "")
-          : (ctx.msg.text ?? "");
+      const fileText =
+        field === "persona" ? await readPersonaFile(ctx) : undefined;
+      const text = fileText ?? ctx.msg.text ?? "";
       const patch = MODEL_FIELDS.includes(field as ModelField)
         ? await modelSetting(
             field as ModelField,
@@ -429,7 +437,9 @@ export function registerSetup(bot: Bot<MyContext>): void {
             getConfig(),
             getSettings(),
           )
-        : parseSetupValue(field as TextField, text);
+        : parseSetupValue(field as TextField, text, {
+            fromFile: fileText !== undefined,
+          });
       await updateSettings(patch);
     } catch (error) {
       const message =
