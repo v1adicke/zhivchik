@@ -185,8 +185,9 @@ function forgetLine(forget: SleepForget): string {
     : `- ${forget.text} (только о ${forget.authorName}, id ${forget.authorId})`;
 }
 
+/** Задание сна без правил: SLEEP_RULES идут отдельным системным сообщением. */
 export function buildSleepPrompt(input: SleepInput): string {
-  const sections = [SLEEP_RULES, `[РАЗГОВОР]\n${input.transcript}`];
+  const sections = [`[РАЗГОВОР]\n${input.transcript}`];
   if (input.people.length) {
     sections.push(`[ЛЮДИ]\n${input.people.map(personBlock).join("\n\n")}`);
   }
