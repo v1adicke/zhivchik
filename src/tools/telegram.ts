@@ -7,12 +7,9 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import {
-  getImageModelId,
-  getOpenRouterKey,
-  getTtsSettings,
-} from "../ai/model-registry";
+import { getOpenRouterKey, getTtsSettings } from "../ai/model-registry";
 import { getConfig } from "../config";
+import { generateImage, type ToolImage } from "./images";
 import { addChatMemoryFact, rememberMessage } from "../memory";
 import { enrichMediaLabel, toSavedMessage } from "../session";
 import {
@@ -57,7 +54,6 @@ export const TELEGRAM_REACTIONS = [
 const GEMINI_TTS_OUTPUT_FORMAT = "pcm";
 const GEMINI_TTS_SAMPLE_RATE = 24000;
 const GEMINI_TTS_CHANNELS = 1;
-const IMAGE_TIMEOUT_MS = 60_000;
 const FFMPEG_PATHS = [
   process.env.FFMPEG_PATH,
   "/opt/homebrew/bin/ffmpeg",
@@ -133,8 +129,6 @@ export const TELEGRAM_TOOL_DEFINITIONS = [
 export type TelegramOutbox = {
   sticker?: { stickerId: string };
 };
-
-type ToolImage = { image: Uint8Array; mediaType?: string };
 
 export type TelegramToolContext = {
   api: Api;
@@ -269,72 +263,6 @@ async function runFfmpeg(args: string[]): Promise<void> {
       " | ",
     )}`,
   );
-}
-
-function toDataUrl({ image, mediaType }: ToolImage): string {
-  return `data:${mediaType ?? "image/png"};base64,${Buffer.from(image).toString("base64")}`;
-}
-
-// MAI доступна только через /images, в chat/completions её нет
-async function generateOpenRouterImage({
-  prompt,
-  sources = [],
-}: {
-  prompt: string;
-  sources?: ToolImage[];
-}): Promise<Uint8Array> {
-  const apiKey = getOpenRouterKey();
-  if (!apiKey) {
-    throw new Error("OpenRouter key is required for image generation.");
-  }
-
-  const response = await fetch("https://openrouter.ai/api/v1/images", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: getImageModelId(),
-      prompt,
-      response_format: "b64_json",
-      ...(sources.length > 0
-        ? {
-            input_references: sources.map((source) => ({
-              type: "image_url",
-              image_url: { url: toDataUrl(source) },
-            })),
-          }
-        : {}),
-    }),
-    signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text().catch(() => "");
-    throw new Error(
-      `OpenRouter image generation failed: ${response.status} ${response.statusText}${
-        errorText ? `: ${errorText}` : ""
-      }`,
-    );
-  }
-
-  const result = (await response.json()) as {
-    data?: Array<{ b64_json?: string; url?: string }>;
-  };
-  const generated = result.data?.[0];
-
-  if (generated?.b64_json) {
-    return Buffer.from(generated.b64_json, "base64");
-  }
-  if (generated?.url) {
-    const file = await fetch(generated.url);
-    if (!file.ok) {
-      throw new Error(`Generated image download failed: ${file.status}`);
-    }
-    return new Uint8Array(await file.arrayBuffer());
-  }
-  throw new Error("OpenRouter returned no image.");
 }
 
 export function createTelegramTools({
@@ -529,7 +457,7 @@ export function createTelegramTools({
 
         const image = await withoutRetry("generateImage", () =>
           withChatAction("upload_photo", () =>
-            generateOpenRouterImage({
+            generateImage({
               prompt,
               sources: editAttached ? images : undefined,
             }),
