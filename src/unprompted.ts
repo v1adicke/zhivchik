@@ -6,7 +6,7 @@ import { isConfigured, type BotSettings } from "./settings";
 import type { BotConfig } from "./config/types";
 import { shouldButtIn } from "./ai/classify";
 import { buildChatContext } from "./context";
-import { getChatHistory } from "./memory";
+import { getArchivedMessage, getRecentMessages } from "./memory";
 import { sendQueuedSticker, shouldRespondToMessage } from "./messages";
 import { toSavedMessage } from "./session";
 import { selectStickerCandidates } from "./stickers/select";
@@ -57,13 +57,12 @@ async function tryButtIn(ctx: MyContext): Promise<void> {
   }
 
   const chatTitle = "title" in chat ? chat.title : undefined;
-  const history = await getChatHistory(chat.id);
   const target =
-    history.find((item) => item.id === message.message_id) ??
+    getArchivedMessage(chat.id, message.message_id) ??
     toSavedMessage(message, { botId: ctx.me.id });
 
   const verdict = await shouldButtIn({
-    transcript: history.slice(-UNPROMPTED_TRANSCRIPT_LIMIT),
+    transcript: getRecentMessages(chat.id, UNPROMPTED_TRANSCRIPT_LIMIT),
     target,
     chatTitle,
   });

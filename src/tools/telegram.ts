@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import { getOpenRouterKey, getTtsSettings } from "../ai/model-registry";
 import { getConfig } from "../config";
 import { generateImage, type ToolImage } from "./images";
-import { addChatMemoryFact, rememberMessage } from "../memory";
+import { addNote, rememberMessage } from "../memory";
 import { enrichMediaLabel, toSavedMessage } from "../session";
 import {
   getStickerById,
@@ -375,7 +375,7 @@ export function createTelegramTools({
           .describe("A concise stable fact to remember for this chat."),
       }),
       execute: async ({ fact }) => {
-        const saved = await addChatMemoryFact({ chatId, text: fact });
+        const saved = addNote({ chatId, kind: "remember", text: fact });
         return { ok: true, id: saved.id, fact: saved.text };
       },
     }),

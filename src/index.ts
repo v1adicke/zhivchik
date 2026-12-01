@@ -12,7 +12,7 @@ import {
 import { parseAdminIds } from "./admin";
 import { ConfigError } from "./config/load";
 import { openRouterKey } from "./settings";
-import { flushMemory } from "./memory";
+import { closeMemoryDb, migrateJsonMemory, openMemoryDb } from "./memory";
 import type { MyContext } from "./types";
 import { botCommands } from "./commands";
 import { setupBot } from "./bot";
@@ -58,6 +58,14 @@ bot.catch((error) => {
   );
 });
 
+openMemoryDb();
+const migrated = migrateJsonMemory();
+if (migrated) {
+  console.log(
+    `[memory] перенесено из json: чатов ${migrated.chats}, сообщений ${migrated.messages}, заметок ${migrated.notes}`,
+  );
+}
+
 setupBot(bot);
 
 await botCommands.setCommands(bot);
@@ -70,7 +78,7 @@ if (getConfig().features.mediaIngest) {
 
 async function stop() {
   bot.stop();
-  await flushMemory();
+  closeMemoryDb();
   await flushStickers();
   await shutdownTelemetry();
 }

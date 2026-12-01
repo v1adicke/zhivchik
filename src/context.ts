@@ -1,7 +1,16 @@
 import { formatTranscriptLine } from "./ai/prompts";
-import { getChatMemory } from "./memory";
-import { buildReplyChain, type SavedMessage } from "./session";
-import { countMatchingTokens, tokenize } from "./text-search";
+import {
+  countMessages,
+  getParticipants,
+  getRecentMessages,
+  getReplyChain,
+  getResetMessageId,
+  pendingNotes,
+  searchArchive,
+  type ChatParticipant,
+} from "./memory";
+import type { SavedMessage } from "./session";
+import { searchTerms } from "./text-search";
 import {
   PARTICIPANTS_LIMIT,
   RECALL_LIMIT,
@@ -10,11 +19,7 @@ import {
   TRANSCRIPT_CHAR_BUDGET,
 } from "./types";
 
-export type ChatParticipant = {
-  name: string;
-  username?: string;
-  messages: number;
-};
+export type { ChatParticipant };
 
 export type ChatContext = {
   /** Сообщения, которые уйдут в транскрипт (свежие + цепочка реплаев). */
@@ -30,89 +35,6 @@ export type ChatContext = {
   /** Сколько всего сообщений в архиве чата. */
   totalMessages: number;
 };
-
-function messageHaystack(message: SavedMessage): string {
-  return [message.text, message.media, message.from]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-}
-
-/**
- * Простой поиск по архиву: сколько уникальных слов запроса встретилось
- * в сообщении. Нужен, чтобы вытащить старый контекст, который уже
- * не попадает в окно свежих сообщений.
- */
-function recallFromHistory({
-  history,
-  query,
-  exclude,
-  limit,
-}: {
-  history: SavedMessage[];
-  query: string;
-  exclude: Set<number>;
-  limit: number;
-}): SavedMessage[] {
-  const tokens = tokenize(query);
-  if (tokens.length === 0) {
-    return [];
-  }
-
-  const minScore = tokens.length >= 4 ? 2 : 1;
-  const scored: Array<{ message: SavedMessage; score: number }> = [];
-
-  for (const message of history) {
-    if (exclude.has(message.id)) {
-      continue;
-    }
-
-    const haystack = messageHaystack(message);
-    if (!haystack) {
-      continue;
-    }
-
-    const score = countMatchingTokens(haystack, tokens);
-    if (score >= minScore) {
-      scored.push({ message, score });
-    }
-  }
-
-  return scored
-    .sort((a, b) => b.score - a.score || b.message.id - a.message.id)
-    .slice(0, limit)
-    .map((item) => item.message)
-    .sort((a, b) => a.id - b.id);
-}
-
-function collectParticipants(history: SavedMessage[]): ChatParticipant[] {
-  const byAuthor = new Map<string, ChatParticipant>();
-
-  for (const message of history) {
-    if (message.isFromMe) {
-      continue;
-    }
-
-    const key = message.fromId != null ? String(message.fromId) : message.from;
-    const existing = byAuthor.get(key);
-    if (existing) {
-      existing.messages++;
-      existing.name = message.from;
-      existing.username = message.username ?? existing.username;
-      continue;
-    }
-
-    byAuthor.set(key, {
-      name: message.from,
-      username: message.username,
-      messages: 1,
-    });
-  }
-
-  return [...byAuthor.values()]
-    .sort((a, b) => b.messages - a.messages)
-    .slice(0, PARTICIPANTS_LIMIT);
-}
 
 /**
  * Ужимает транскрипт под лимит символов. Цепочка реплаев и target
@@ -163,17 +85,8 @@ export async function buildChatContext({
   /** 0 — не искать по архиву вовсе. */
   recallLimit?: number;
 }): Promise<ChatContext> {
-  const chat = await getChatMemory(chatId);
-  const resetId = chat.contextResetMessageId;
-  const history =
-    resetId == null
-      ? chat.messages
-      : chat.messages.filter((message) => message.id > resetId);
-
-  const chain = buildReplyChain(history, targetMessageId, {
-    maxDepth: REPLY_CHAIN_DEPTH,
-  });
-  const recent = history.slice(-recentLimit);
+  const chain = getReplyChain(chatId, targetMessageId, REPLY_CHAIN_DEPTH);
+  const recent = getRecentMessages(chatId, recentLimit);
 
   const byId = new Map<number, SavedMessage>();
   for (const message of [...chain, ...recent]) {
@@ -190,11 +103,11 @@ export async function buildChatContext({
   );
 
   const inTranscript = new Set(transcript.map((message) => message.id));
+  const terms = searchTerms(query);
   const recalled =
-    recallLimit > 0
-      ? recallFromHistory({
-          history,
-          query,
+    recallLimit > 0 && terms.length > 0
+      ? searchArchive(chatId, terms, {
+          afterId: getResetMessageId(chatId),
           exclude: inTranscript,
           limit: recallLimit,
         })
@@ -204,8 +117,10 @@ export async function buildChatContext({
     transcript,
     target: byId.get(targetMessageId),
     recalled,
-    participants: collectParticipants(history),
-    facts: chat.facts.map((fact) => fact.text),
-    totalMessages: chat.messages.length,
+    participants: getParticipants(chatId, PARTICIPANTS_LIMIT),
+    facts: pendingNotes(chatId)
+      .filter((note) => note.kind === "remember")
+      .map((note) => note.text),
+    totalMessages: countMessages(chatId),
   };
 }

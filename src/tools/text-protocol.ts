@@ -1,5 +1,5 @@
 import type { ReactionType } from "@grammyjs/types";
-import { addChatMemoryFact } from "../memory";
+import { addNote } from "../memory";
 import { getStickerById, type StickerEntry } from "../stickers/library";
 import { TELEGRAM_REACTIONS, type TelegramToolContext } from "./telegram";
 
@@ -104,7 +104,7 @@ async function applyMarker(
     if (fact.length < 3 || fact.length > 500) {
       return;
     }
-    await addChatMemoryFact({ chatId, text: fact });
+    addNote({ chatId, kind: "remember", text: fact });
     return;
   }
 

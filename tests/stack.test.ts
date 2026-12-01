@@ -6,7 +6,7 @@ import { restoreEnvAfterAll, writeConfigDir } from "./helpers";
 
 restoreEnvAfterAll([
   "ADMIN_IDS",
-  "CHAT_MEMORY_FILE",
+  "MEMORY_DB_FILE",
   "SESSIONS_FILE",
   "OPENROUTER_API_KEY",
 ]);
@@ -15,7 +15,7 @@ const dir = await writeConfigDir({
   "bot.yaml": "name: Саша\n",
   "persona.md": "ЛОР",
 });
-process.env.CHAT_MEMORY_FILE = join(dir, "chat-memory.json");
+process.env.MEMORY_DB_FILE = join(dir, "memory.db");
 process.env.SESSIONS_FILE = join(dir, "sessions.json");
 process.env.ADMIN_IDS = "5";
 delete process.env.OPENROUTER_API_KEY;
@@ -26,7 +26,7 @@ globalThis.fetch = (async () => {
 const { Bot } = await import("grammy");
 const { setupBot } = await import("../src/bot");
 const { getSettings, initConfig } = await import("../src/config");
-const { getChatMemory } = await import("../src/memory");
+const { getRecentMessages } = await import("../src/memory");
 
 const calls: string[] = [];
 const bot = new Bot<MyContext>("123:abc", {
@@ -108,6 +108,8 @@ test("the key sent in /setup never reaches chat memory", async () => {
   await say("sk-or-v1-SECRET");
   expect(getSettings().openrouterApiKey).toBe("sk-or-v1-SECRET");
   expect(calls).toContain("deleteMessage");
-  const texts = (await getChatMemory(5)).messages.map((m) => m.text ?? "");
+  const texts = getRecentMessages(5, 100, { includeBeforeReset: true }).map(
+    (m) => m.text ?? "",
+  );
   expect(texts.some((text) => text.includes("SECRET"))).toBe(false);
 });

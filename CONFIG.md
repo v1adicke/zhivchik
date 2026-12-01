@@ -240,7 +240,8 @@ memory:
 | `CONFIG_DIR`                         | папка конфига, по умолчанию `config`, в образе `/app/config` |
 | `SETTINGS_FILE`                      | настройки из `/setup`, по умолчанию `data/settings.json`     |
 | `SESSIONS_FILE`                      | выбранные модели чатов, `data/sessions.json`                 |
-| `CHAT_MEMORY_FILE`                   | память чатов, `data/chat-memory.json`                        |
+| `MEMORY_DB_FILE`                     | база памяти чатов, `data/memory.db`                          |
+| `CHAT_MEMORY_FILE`                   | старая память, при первом запуске уйдет в базу               |
 | `STICKERS_FILE`                      | библиотека стикеров, `data/stickers.json`                    |
 | `ACCESS_FILE`                        | список доступа, `data/access.json`                           |
 | `FFMPEG_PATH`                        | путь к ffmpeg, если его нет в `PATH`                         |

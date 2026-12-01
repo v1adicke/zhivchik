@@ -2,8 +2,9 @@ import { CommandGroup } from "@grammyjs/commands";
 import type { CommandContext } from "grammy";
 import { getConfig } from "./config";
 import {
-  clearChatMemory,
-  getChatMemory,
+  clearPendingNotes,
+  countMessages,
+  pendingNotes,
   rememberMessage,
   resetChatContext,
 } from "./memory";
@@ -45,22 +46,24 @@ botCommands.command("clear", "Сбросить контекст", async (ctx) =>
 });
 
 botCommands.command("clearmemory", "Сбросить воспоминания", async (ctx) => {
-  await clearChatMemory(ctx.chat.id);
+  clearPendingNotes(ctx.chat.id);
   await ctx.reply("воспоминания сброшены)");
 });
 
 botCommands.command("memory", "Что я помню про этот чат", async (ctx) => {
-  const chat = await getChatMemory(ctx.chat.id);
+  const notes = pendingNotes(ctx.chat.id).filter(
+    (note) => note.kind === "remember",
+  );
   const lines = [
-    `в архиве: ${chat.messages.length} сообщений`,
-    `фактов: ${chat.facts.length}`,
+    `в архиве: ${countMessages(ctx.chat.id)} сообщений`,
+    `заметок: ${notes.length}`,
   ];
 
-  if (chat.facts.length > 0) {
-    lines.push("", ...chat.facts.map((fact) => `- ${fact.text}`));
+  if (notes.length > 0) {
+    lines.push("", ...notes.map((note) => `- ${note.text}`));
   }
 
-  // Фактов копится до двух сотен — в одно сообщение они не влезают.
+  // Заметок может набраться много — в одно сообщение они не влезают.
   await replyInChunks(ctx, lines.join("\n"));
 });
 
