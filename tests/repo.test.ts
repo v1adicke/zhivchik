@@ -104,6 +104,12 @@ test("readme covers env vars and commands and stays short", async () => {
   expect((await read("DEPLOY.md")).split("\n").length).toBeLessThanOrEqual(120);
 });
 
+test("deploy commands work without docker and back up root-owned files", async () => {
+  const deploy = await read("DEPLOY.md");
+  expect(deploy).toContain("bun install --production --ignore-scripts");
+  expect(deploy).toContain("sudo tar");
+});
+
 test("only the root config and data folders are ignored", () => {
   const ignored = (path: string) =>
     Bun.spawnSync(["git", "check-ignore", "--no-index", "-q", path])

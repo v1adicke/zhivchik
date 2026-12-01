@@ -57,10 +57,10 @@ docker compose pull && docker compose up -d
 
 ## Бэкап
 
-Сохраните `.env`, `config/` и `data/`, больше ничего не нужно:
+Сохраните `.env`, `config/` и `data/`, больше ничего не нужно. Файлы в `data/` создает контейнер от root, поэтому архив через `sudo`:
 
 ```bash
-tar czf bot-backup.tgz .env config data
+sudo tar czf bot-backup.tgz .env config data
 ```
 
 Для переезда разверните архив на новом сервере и запустите. Старого бота сначала остановите: два бота с одним токеном отбирают друг у друга сообщения.
@@ -71,7 +71,7 @@ tar czf bot-backup.tgz .env config data
 
 ```bash
 git clone https://github.com/v1adicke/persona-bot.git && cd persona-bot
-bun install --production
+bun install --production --ignore-scripts
 cp .env.example .env
 bun run start
 ```
