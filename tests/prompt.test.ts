@@ -5,7 +5,7 @@ import {
   timezoneLabel,
 } from "../src/ai/prompts";
 import { setConfig } from "../src/config";
-import { getSessionModelId } from "../src/session";
+import { getSessionModelId, initial } from "../src/session";
 import { testConfig } from "./helpers";
 
 const base = {
@@ -139,4 +139,12 @@ test("session keeps the stored model id", () => {
   const session = { modelId: "gone" };
   expect(getSessionModelId(session)).toBe("gemini-3.1-flash-lite");
   expect(session.modelId).toBe("gone");
+});
+
+test("a new chat follows the current default model", () => {
+  setConfig(testConfig());
+  const session = initial();
+  expect(session.modelId).toBeUndefined();
+  setConfig(testConfig({ defaultModel: "glm-5.2" }));
+  expect(getSessionModelId(session)).toBe("glm-5.2");
 });

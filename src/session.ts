@@ -1,6 +1,5 @@
 import type { Message, User } from "@grammyjs/types";
 import { getChatModelId } from "./ai/model-registry";
-import { getConfig } from "./config";
 
 export type SavedMessage = {
   id: number;
@@ -23,13 +22,12 @@ export type SavedMessage = {
 };
 
 export type SessionData = {
-  modelId: string;
+  // пусто, пока чат не выбрал модель сам: тогда берется текущая по умолчанию
+  modelId?: string;
 };
 
 export function initial(): SessionData {
-  return {
-    modelId: getConfig().defaultModel,
-  };
+  return {};
 }
 
 export function getSessionModelId(session: SessionData): string {
