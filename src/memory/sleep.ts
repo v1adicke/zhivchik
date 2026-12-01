@@ -31,6 +31,7 @@ import {
   buildSleepPrompt,
   formatEpisode,
   formatLoreItem,
+  type SleepForget,
   type SleepInput,
   type SleepPerson,
 } from "./prompts";
@@ -235,6 +236,19 @@ function endedMonth(
   };
 }
 
+/** Список забытого с авторами: забытое не-админом касается только его самого. */
+function forgetsFor(chatId: string, deps: Deps): SleepForget[] {
+  return forgetList(chatId).map((forget) => ({
+    text: forget.text,
+    authorId: forget.authorId,
+    authorName:
+      forget.authorId === undefined
+        ? undefined
+        : personName(chatId, forget.authorId),
+    admin: forget.authorId !== undefined && deps.isAdmin(forget.authorId),
+  }));
+}
+
 function gatherContext(
   chatId: string,
   part: SavedMessage[],
@@ -288,15 +302,7 @@ function gatherContext(
           : personName(chatId, note.authorId),
       admin: note.authorId !== undefined && deps.isAdmin(note.authorId),
     })),
-    forgets: forgetList(chatId).map((forget) => ({
-      text: forget.text,
-      authorId: forget.authorId,
-      authorName:
-        forget.authorId === undefined
-          ? undefined
-          : personName(chatId, forget.authorId),
-      admin: forget.authorId !== undefined && deps.isAdmin(forget.authorId),
-    })),
+    forgets: forgetsFor(chatId, deps),
     month: endedMonth(chatId, part),
   };
 }
@@ -825,7 +831,10 @@ export async function refreshRareCards(
 
     const result = await generateText({
       model: resolved.model,
-      prompt: buildRefreshPrompt({ people }),
+      prompt: buildRefreshPrompt({
+        people,
+        forgets: forgetsFor(chatId, resolved),
+      }),
       output: Output.object({ schema: refreshResultSchema }),
       maxOutputTokens: SLEEP_MAX_OUTPUT_TOKENS,
       providerOptions: providerOptions(resolved.model),

@@ -542,7 +542,8 @@ test("a month summary nobody asked for is dropped", async () => {
   expect(countDerived(1).episodes).toBe(0);
 });
 
-test("rare members get their cards refreshed", async () => {
+/** Аня и Боря пишут много, Вера редко. */
+function seedRareChat(): { now: Date; rare: number[]; lastId: number } {
   const now = new Date("2026-11-29T09:00:00Z");
   const start = Math.floor(now.getTime() / 1000) - 6 * 86_400;
   let id = 1;
@@ -583,7 +584,11 @@ test("rare members get their cards refreshed", async () => {
     );
   }
   writeSleep(1, emptyWrite(), meta({ toMessageId: id - 1 }));
+  return { now, rare, lastId: id - 1 };
+}
 
+test("rare members get their cards refreshed", async () => {
+  const { now, rare, lastId } = seedRareChat();
   const model = mockSleep({
     cardLines: {
       add: [
@@ -615,5 +620,24 @@ test("rare members get their cards refreshed", async () => {
   expect(prompt).not.toContain("боря пишет");
   expect(activeCard(1, 9).map((line) => line.text)).toEqual(["любит кино"]);
   expect(activeCard(1, 7)).toEqual([]);
-  expect(lastSleptMessageId(1)).toBe(id - 1);
+  expect(lastSleptMessageId(1)).toBe(lastId);
+});
+
+test("the card refresh honours the forget list", async () => {
+  const { now } = seedRareChat();
+  getMemoryDb().run(
+    `INSERT INTO forgets (chat_id, text, author_id, created_at)
+     VALUES ('1', 'старая ссора', 8, '2026-11-01'),
+            ('1', 'про долги', 9, '2026-11-01')`,
+  );
+  const model = mockSleep({ cardLines: { add: [], close: [] }, aliases: [] });
+  await refreshRareCards("1", {
+    model,
+    now: () => now,
+    isAdmin: (id) => id === 8,
+  });
+  const lines = promptText(model).split("\n");
+  expect(lines).toContain("[ЗАБЫТОЕ]");
+  expect(lines).toContain("- старая ссора");
+  expect(lines).toContain("- про долги (только о Вера, id 9)");
 });

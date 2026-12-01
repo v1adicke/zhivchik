@@ -123,6 +123,7 @@ export type SleepInput = {
 
 export type RefreshInput = {
   people: (SleepPerson & { transcript: string })[];
+  forgets: SleepForget[];
 };
 
 const sourceLabel = (source: Source) =>
@@ -223,13 +224,17 @@ export function buildSleepPrompt(input: SleepInput): string {
 }
 
 export function buildRefreshPrompt(input: RefreshInput): string {
-  return [
+  const sections = [
     SLEEP_RULES,
     "[ОСВЕЖЕНИЕ КАРТОЧЕК]\nСегодня не обычный сон. Ниже люди, которые пишут в чат редко: у каждого его карточка и последние сообщения. Обнови только их карточки: добавь новое и противоречащее, устаревшее закрой. Эпизоды, лор, заметки и выжимку не пиши. messageIds бери из сообщений этого человека.",
     ...input.people.map(
       (person) => `${personBlock(person)}\nСообщения:\n${person.transcript}`,
     ),
-  ].join("\n\n");
+  ];
+  if (input.forgets.length) {
+    sections.push(`[ЗАБЫТОЕ]\n${input.forgets.map(forgetLine).join("\n")}`);
+  }
+  return sections.join("\n\n");
 }
 
 export function renderImportInstructions(opts: {
