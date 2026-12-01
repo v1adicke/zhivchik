@@ -141,11 +141,17 @@ function liveEntry(chatId: string, ref: string): Entry | undefined {
   return undefined;
 }
 
+/** Эпизод случился в эти дни; лор годится, если к концу диапазона уже был правдой. */
 function inRange(
-  date: string,
+  entry: Entry,
   days: { fromDay: string; toDay: string } | undefined,
 ): boolean {
-  return !days || (date >= days.fromDay && date <= days.toDay);
+  if (!days) {
+    return true;
+  }
+  return entry.episode
+    ? entry.date >= days.fromDay && entry.date <= days.toDay
+    : entry.date <= days.toDay;
 }
 
 function hasPhrase(stems: Set<string>, phrase: string): boolean {
@@ -286,10 +292,14 @@ export async function recallMemory(
   const named = resolvePeople(key, input.text);
   const explicit = EXPLICIT_RECALL.test(normalized);
   const dates = findDateRange(input.text, input.now, tz);
-  const days = dates && {
-    fromDay: localDay(dates.from, tz),
-    toDay: localDay(dates.to, tz),
-  };
+  const today = localDay(input.now, tz);
+  const fromDay = dates && localDay(dates.from, tz);
+  const toDay = dates && localDay(dates.to, tz);
+  // Сегодняшнее приходит через архив, эпизоды есть только до последнего сна.
+  const days =
+    fromDay && toDay && !(fromDay === today && toDay === today)
+      ? { fromDay, toDay }
+      : undefined;
   const terms = searchTerms(
     [
       dates ? normalized.replace(dates.phrase, " ") : normalized,
@@ -309,7 +319,7 @@ export async function recallMemory(
     }));
     const lore = searchLore(key, terms, { limit: CANDIDATES })
       .map(({ item, rank }) => ({ entry: fromLore(item), score: rank }))
-      .filter((hit) => inRange(hit.entry.date, days));
+      .filter((hit) => inRange(hit.entry, days));
     for (const hits of [episodes, lore]) {
       addRanked(candidates, hits, (candidate) => {
         candidate.fts = true;
@@ -321,9 +331,7 @@ export async function recallMemory(
   if (vector) {
     const hits = searchVectors(key, vector, CANDIDATES).flatMap((hit) => {
       const entry = liveEntry(key, hit.ref);
-      return entry && inRange(entry.date, days)
-        ? [{ entry, score: hit.score }]
-        : [];
+      return entry && inRange(entry, days) ? [{ entry, score: hit.score }] : [];
     });
     addRanked(candidates, hits, (candidate, score) => {
       candidate.vectorScore = Math.max(candidate.vectorScore, score);
@@ -353,7 +361,7 @@ export async function recallMemory(
     key,
     input.now.getTime() - RECALL_TUNING.cooldownHours * 3_600_000,
   );
-  const today = Date.parse(localDay(input.now, tz));
+  const todayTime = Date.parse(today);
   const passed: Scored[] = [...candidates.values()]
     .filter((c) => !mentioned.has(c.entry.ref) && allowed(c.entry, input))
     .flatMap((candidate) => {
@@ -363,7 +371,7 @@ export async function recallMemory(
       }
       const ageDays = Math.max(
         0,
-        (today - Date.parse(candidate.entry.date)) / DAY_MS,
+        (todayTime - Date.parse(candidate.entry.date)) / DAY_MS,
       );
       const score =
         candidate.rrf *

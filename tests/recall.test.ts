@@ -389,6 +389,37 @@ test("dates narrow episodes", async () => {
   expect(await refs({ text: "шашлык" })).toHaveLength(2);
 });
 
+test("dated messages still find lore that is true now", async () => {
+  const [cat] = writeSleep(
+    1,
+    {
+      ...emptyWrite(),
+      lore: {
+        add: [loreItem({ since: "2026-03-01" })],
+        close: [],
+      },
+    },
+    meta(),
+  ).loreIds;
+  await embedItems(1, [`lore:${cat}`], fakeEmbed);
+  expect(await refs({ text: "кот вчера опять орал" })).toEqual([`lore:${cat}`]);
+  expect(await refs({ text: "кот в мае орал" })).toEqual([`lore:${cat}`]);
+  expect(await refs({ text: "кот в феврале орал" })).toEqual([]);
+});
+
+test("today does not narrow recall", async () => {
+  const [movie] = writeSleep(
+    1,
+    writeWithEpisodes([
+      { date: "2026-11-20", tags: ["кино"], text: "ходили в кино" },
+    ]),
+    meta(),
+  ).episodeIds;
+  expect(await refs({ text: "сегодня опять про кино" })).toEqual([
+    `episode:${movie}`,
+  ]);
+});
+
 test("a long block loses today first, then the weakest items", async () => {
   const long = "очень длинный рассказ ".repeat(200);
   writeSleep(
