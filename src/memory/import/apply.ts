@@ -156,6 +156,25 @@ function putMessages(chatId: string, messages: SavedMessage[]): void {
   }
 }
 
+function hiddenMessages(chatId: string): Set<number> {
+  const rows = getMemoryDb()
+    .query("SELECT id FROM messages WHERE chat_id = ? AND hidden = 1")
+    .all(chatId) as { id: number }[];
+  return new Set(rows.map((row) => row.id));
+}
+
+/** Цитаты из скрытых сообщений всплыли бы в ответах вместо архива. */
+function dropHiddenQuotes(chatId: string, write: MemoryWrite): MemoryWrite {
+  const hidden = hiddenMessages(chatId);
+  return {
+    ...write,
+    episodes: write.episodes.map((episode) => ({
+      ...episode,
+      quotes: episode.quotes.filter((quote) => !hidden.has(quote.messageId)),
+    })),
+  };
+}
+
 function archiveAuthors(chatId: string): number[] {
   const rows = getMemoryDb()
     .query(
@@ -348,7 +367,10 @@ export async function applyImport(
   };
 
   log("Проверяю результаты");
-  const write = await loadResults(dir, context, dates, ranges, tzOffsetHours);
+  const write = dropHiddenQuotes(
+    chatId,
+    await loadResults(dir, context, dates, ranges, tzOffsetHours),
+  );
 
   const ids = [...dates.keys()];
   const fromMessageId = ids.reduce((a, b) => Math.min(a, b));
@@ -360,10 +382,10 @@ export async function applyImport(
     const db = getMemoryDb();
     const written = db.transaction(() => {
       clearDerived(chatId);
-      db.run(
-        "UPDATE notes SET processed_by = NULL WHERE chat_id = ? AND kind = 'remember'",
-        [chatId],
-      );
+      // забывания тоже повторит ночь: импорт мог принести забытое обратно
+      db.run("UPDATE notes SET processed_by = NULL WHERE chat_id = ?", [
+        chatId,
+      ]);
       return writeSleep(chatId, write, {
         kind: "import",
         fromMessageId,
