@@ -76,6 +76,55 @@ test("export ids, texts, media and authors", () => {
   ]);
 });
 
+function withReactions(): unknown {
+  return {
+    ...fixture,
+    messages: fixture.messages.map((message: { id: number }) =>
+      message.id === 2
+        ? {
+            ...message,
+            reactions: [
+              {
+                type: "emoji",
+                count: 3,
+                emoji: "👍",
+                recent: [{ from: "Контакт Семь", from_id: "user7" }],
+              },
+              { type: "custom_emoji", count: 2, document_id: "1" },
+            ],
+          }
+        : message,
+    ),
+  };
+}
+
+test("reactions from the export become a mark in the transcript", async () => {
+  const parsed = parseTelegramExport(withReactions(), { botId: 555 });
+  const byId = (id: number) => parsed.messages.find((m) => m.id === id)!;
+  expect(byId(2).reactions).toBe(5);
+  expect(byId(3).reactions).toBeUndefined();
+
+  const path = join(out, "reactions.json");
+  await Bun.write(path, JSON.stringify(withReactions()));
+  const target = join(out, "folder");
+  await prepareImport(path, target, {
+    names: {},
+    botId: 555,
+    tzOffsetHours: 3,
+  });
+  const lines = (
+    await Bun.file(join(target, "days/2026-05-01.txt")).text()
+  ).split("\n");
+  expect(lines.find((line) => line.startsWith("#2 ["))).toEndWith(
+    "привет всем [реакций: 5]",
+  );
+  expect(lines.find((line) => line.startsWith("#3 ["))).not.toContain(
+    "реакций",
+  );
+  expect(await readAllText(target)).not.toContain("Контакт Семь");
+  expect(SLEEP_RULES).toContain("[реакций: 5]");
+});
+
 test("private chats and basic groups map to bot api ids", () => {
   const personal = parseTelegramExport({
     ...fixture,

@@ -32,6 +32,7 @@ type ExportMessage = {
   duration_seconds?: number;
   sticker_emoji?: string;
   poll?: { question?: string };
+  reactions?: { count?: number }[];
   location_information?: unknown;
   contact_information?: unknown;
 };
@@ -125,6 +126,14 @@ function forwardLabel(raw: ExportMessage): string | undefined {
     : FORWARDED;
 }
 
+function reactionsOf(raw: ExportMessage): number | undefined {
+  const total = (raw.reactions ?? []).reduce(
+    (sum, reaction) => sum + (reaction.count ?? 0),
+    0,
+  );
+  return total > 0 ? total : undefined;
+}
+
 function authorOf(fromId: string | undefined): number | undefined {
   const match = fromId?.match(/^user(\d+)$/);
   return match ? Number(match[1]) : undefined;
@@ -173,6 +182,7 @@ export function parseTelegramExport(
       forward: forwardLabel(raw),
       date: Number(raw.date_unixtime),
       editedDate: raw.edited_unixtime ? Number(raw.edited_unixtime) : undefined,
+      reactions: reactionsOf(raw),
     });
   }
 

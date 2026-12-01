@@ -19,6 +19,8 @@ export type SavedMessage = {
   forward?: string;
   date: number;
   editedDate?: number;
+  /** Сколько реакций собрало сообщение. Есть только у истории из экспорта. */
+  reactions?: number;
 };
 
 export type SessionData = {
