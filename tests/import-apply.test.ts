@@ -10,6 +10,7 @@ import {
   countMessages,
   getArchivedMessage,
   getMemoryDb,
+  hideMessages,
   lastSleep,
   openMemoryDb,
   pendingNotes,
@@ -242,6 +243,52 @@ test("a good import replaces derived memory and keeps forgets and remember notes
     .query("SELECT ref FROM vectors WHERE chat_id = ?")
     .all(chatId);
   expect(vectors).toHaveLength(5);
+});
+
+test("forgets run again after an import and hidden quotes stay out", async () => {
+  rememberMessage(
+    chatId,
+    msg({ id: 4, fromId: 7, from: "Аня", text: "секрет" }),
+  );
+  hideMessages(chatId, [4]);
+  const forget = addNote({
+    chatId,
+    kind: "forget",
+    text: "про секрет",
+    authorId: 7,
+  });
+  writeSleep(
+    chatId,
+    { ...emptyWrite(), notesDone: [forget.id] },
+    meta({ toMessageId: 3 }),
+  );
+  expect(pendingNotes(chatId)).toEqual([]);
+
+  const files = validOut();
+  files["days/2026-05-01.json"] = {
+    episodes: [
+      {
+        ...episode(3, 6),
+        quotes: [
+          { messageId: 4, text: "секрет" },
+          { messageId: 5, text: "ну ок" },
+        ],
+      },
+    ],
+    claims: [],
+  };
+  await writeOut(files);
+  await apply();
+
+  expect(pendingNotes(chatId).map((note) => note.id)).toContain(forget.id);
+  const rows = getMemoryDb()
+    .query("SELECT quotes FROM episodes WHERE chat_id = ? AND kind = 'day'")
+    .all(chatId) as { quotes: string }[];
+  const quoted = rows.flatMap((row) =>
+    (JSON.parse(row.quotes) as { messageId: number }[]).map((q) => q.messageId),
+  );
+  expect(quoted).toContain(5);
+  expect(quoted).not.toContain(4);
 });
 
 test("episodes get dates from their first message, months get the first of the month", async () => {
