@@ -17,3 +17,32 @@ export {
 } from "./archive";
 export { addNote, clearPendingNotes, pendingNotes, type Note } from "./notes";
 export { migrateJsonMemory } from "./migrate-json";
+export { resolvePeople, personName, seedTelegramAliases } from "./people";
+export {
+  activeCard,
+  clearDerived,
+  countDerived,
+  forgetList,
+  getDigest,
+  getEpisode,
+  getLoreItem,
+  lastSleep,
+  lastSleptMessageId,
+  searchCardLines,
+  searchEpisodes,
+  searchLore,
+  tokensSince,
+  undoLastSleep,
+  writeSleep,
+} from "./store";
+export type {
+  CardLine,
+  Episode,
+  ItemKind,
+  LoreItem,
+  MemoryWrite,
+  SleepMeta,
+  SleepRecord,
+  Source,
+  Subject,
+} from "./types";

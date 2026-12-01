@@ -1,0 +1,612 @@
+import type { Database } from "bun:sqlite";
+import { indexTerms } from "../text-search";
+import { getMemoryDb } from "./db";
+import { addAlias, personName } from "./people";
+import type {
+  CardLine,
+  CloseReason,
+  Episode,
+  LoreItem,
+  MemoryWrite,
+  SleepMeta,
+  SleepRecord,
+  Source,
+  Subject,
+} from "./types";
+
+type CardRow = {
+  id: number;
+  chat_id: string;
+  person_id: number;
+  text: string;
+  source: string;
+  kind: CardLine["kind"];
+  since: string;
+  until: string | null;
+  sensitive: number;
+  message_ids: string;
+};
+
+type EpisodeRow = {
+  id: number;
+  chat_id: string;
+  date: string;
+  kind: Episode["kind"];
+  text: string;
+  tags: string;
+  participants: string;
+  quotes: string;
+  first_message_id: number;
+  last_message_id: number;
+  importance: Episode["importance"];
+  sensitive: number;
+};
+
+type LoreRow = {
+  id: number;
+  chat_id: string;
+  text: string;
+  source: string;
+  subject: string;
+  kind: LoreItem["kind"];
+  triggers: string;
+  since: string;
+  until: string | null;
+  sensitive: number;
+  episode_id: number | null;
+  message_ids: string;
+};
+
+type SleepRow = {
+  id: number;
+  chat_id: string;
+  kind: SleepMeta["kind"];
+  started_at: string;
+  finished_at: string;
+  from_message_id: number;
+  to_message_id: number;
+  input_tokens: number;
+  output_tokens: number;
+};
+
+const chatKey = (chatId: number | string): string => String(chatId);
+
+const parseSource = (value: string): Source =>
+  value === "observation" ? value : Number(value);
+const parseSubject = (value: string): Subject =>
+  value === "chat" ? value : Number(value);
+
+function cardFromRow(row: CardRow): CardLine {
+  return {
+    id: row.id,
+    chatId: row.chat_id,
+    personId: row.person_id,
+    text: row.text,
+    source: parseSource(row.source),
+    kind: row.kind,
+    since: row.since,
+    until: row.until ?? undefined,
+    sensitive: row.sensitive === 1,
+    messageIds: JSON.parse(row.message_ids),
+  };
+}
+
+function episodeFromRow(row: EpisodeRow): Episode {
+  return {
+    id: row.id,
+    chatId: row.chat_id,
+    date: row.date,
+    kind: row.kind,
+    text: row.text,
+    tags: JSON.parse(row.tags),
+    participants: JSON.parse(row.participants),
+    quotes: JSON.parse(row.quotes),
+    firstMessageId: row.first_message_id,
+    lastMessageId: row.last_message_id,
+    importance: row.importance,
+    sensitive: row.sensitive === 1,
+  };
+}
+
+function loreFromRow(row: LoreRow): LoreItem {
+  return {
+    id: row.id,
+    chatId: row.chat_id,
+    text: row.text,
+    source: parseSource(row.source),
+    subject: parseSubject(row.subject),
+    kind: row.kind,
+    triggers: JSON.parse(row.triggers),
+    since: row.since,
+    until: row.until ?? undefined,
+    sensitive: row.sensitive === 1,
+    episodeId: row.episode_id ?? undefined,
+    messageIds: JSON.parse(row.message_ids),
+  };
+}
+
+function sleepFromRow(row: SleepRow): SleepRecord {
+  return {
+    id: row.id,
+    chatId: row.chat_id,
+    kind: row.kind,
+    startedAt: row.started_at,
+    finishedAt: row.finished_at,
+    fromMessageId: row.from_message_id,
+    toMessageId: row.to_message_id,
+    inputTokens: row.input_tokens,
+    outputTokens: row.output_tokens,
+  };
+}
+
+/** Только стеммы из searchTerms, поэтому в запрос не попадает ничего лишнего. */
+function matchQuery(terms: string[]): string {
+  return terms
+    .map((term) => term.replace(/[^\p{L}\p{N}_]/gu, ""))
+    .filter(Boolean)
+    .map((term) => `"${term}"`)
+    .join(" OR ");
+}
+
+function assertOwned(
+  db: Database,
+  table: "people_lines" | "lore",
+  chatId: string,
+  ids: number[],
+): void {
+  for (const id of ids) {
+    const row = db
+      .query(`SELECT 1 FROM ${table} WHERE id = ? AND chat_id = ?`)
+      .get(id, chatId);
+    if (!row) {
+      throw new Error(`${table} ${id} does not exist in chat ${chatId}`);
+    }
+  }
+}
+
+function closeItems(
+  db: Database,
+  table: "people_lines" | "lore",
+  chatId: string,
+  closes: { id: number; reason: CloseReason }[],
+  sleepId: number,
+  date: string,
+): void {
+  for (const { id, reason } of closes) {
+    db.run(
+      `UPDATE ${table} SET until = ?, closed_by = ?, close_reason = ?
+       WHERE id = ? AND chat_id = ? AND closed_by IS NULL`,
+      [date, sleepId, reason, id, chatId],
+    );
+  }
+}
+
+/** Одна транзакция: если что-то не так, от сна не остаётся ничего. */
+export function writeSleep(
+  chatId: number | string,
+  write: MemoryWrite,
+  meta: SleepMeta,
+): { sleepId: number; episodeIds: number[]; loreIds: number[] } {
+  const db = getMemoryDb();
+  const key = chatKey(chatId);
+
+  return db.transaction(() => {
+    assertOwned(
+      db,
+      "people_lines",
+      key,
+      write.cardLines.close.map((c) => c.id),
+    );
+    assertOwned(
+      db,
+      "lore",
+      key,
+      write.lore.close.map((c) => c.id),
+    );
+
+    const now = new Date().toISOString();
+    const { id: sleepId } = db
+      .query(
+        `INSERT INTO sleeps (chat_id, kind, started_at, finished_at,
+           from_message_id, to_message_id, input_tokens, output_tokens)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      )
+      .get(
+        key,
+        meta.kind,
+        now,
+        now,
+        meta.fromMessageId,
+        meta.toMessageId,
+        meta.inputTokens,
+        meta.outputTokens,
+      ) as { id: number };
+
+    const episodeIds = write.episodes.map((episode) => {
+      const { id } = db
+        .query(
+          `INSERT INTO episodes (chat_id, date, kind, text, tags, participants,
+             quotes, first_message_id, last_message_id, importance, sensitive,
+             created_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+        )
+        .get(
+          key,
+          episode.date,
+          episode.kind,
+          episode.text,
+          JSON.stringify(episode.tags),
+          JSON.stringify(episode.participants),
+          JSON.stringify(episode.quotes),
+          episode.firstMessageId,
+          episode.lastMessageId,
+          episode.importance,
+          episode.sensitive ? 1 : 0,
+          sleepId,
+        ) as { id: number };
+      db.run(
+        `INSERT INTO episodes_fts (rowid, tags, people, quotes, text)
+         VALUES (?, ?, ?, ?, ?)`,
+        [
+          id,
+          indexTerms(episode.tags.join(" ")),
+          indexTerms(
+            episode.participants.map((p) => personName(key, p)).join(" "),
+          ),
+          indexTerms(episode.quotes.map((q) => q.text).join(" ")),
+          indexTerms(episode.text),
+        ],
+      );
+      return id;
+    });
+
+    const loreIds = write.lore.add.map((item) => {
+      let episodeId: number | null = null;
+      if (item.episodeIndex !== undefined) {
+        episodeId = episodeIds[item.episodeIndex] ?? null;
+        if (episodeId === null) {
+          throw new Error(`No episode at index ${item.episodeIndex}`);
+        }
+      }
+      const { id } = db
+        .query(
+          `INSERT INTO lore (chat_id, text, source, subject, kind, triggers,
+             since, sensitive, episode_id, message_ids, created_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+        )
+        .get(
+          key,
+          item.text,
+          String(item.source),
+          String(item.subject),
+          item.kind,
+          JSON.stringify(item.triggers),
+          item.since,
+          item.sensitive ? 1 : 0,
+          episodeId,
+          JSON.stringify(item.messageIds),
+          sleepId,
+        ) as { id: number };
+      db.run("INSERT INTO lore_fts (rowid, triggers, text) VALUES (?, ?, ?)", [
+        id,
+        indexTerms(item.triggers.join(" ")),
+        indexTerms(item.text),
+      ]);
+      return id;
+    });
+
+    for (const line of write.cardLines.add) {
+      db.run(
+        `INSERT INTO people_lines (chat_id, person_id, text, norm, source, kind,
+           since, sensitive, message_ids, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          key,
+          line.personId,
+          line.text,
+          indexTerms(line.text),
+          String(line.source),
+          line.kind,
+          line.since,
+          line.sensitive ? 1 : 0,
+          JSON.stringify(line.messageIds),
+          sleepId,
+        ],
+      );
+    }
+
+    closeItems(
+      db,
+      "people_lines",
+      key,
+      write.cardLines.close,
+      sleepId,
+      meta.date,
+    );
+    closeItems(db, "lore", key, write.lore.close, sleepId, meta.date);
+
+    for (const { personId, alias } of write.aliases) {
+      addAlias(key, personId, alias, {
+        kind: "nick",
+        origin: "sleep",
+        createdBy: sleepId,
+      });
+    }
+
+    if (write.digest !== undefined) {
+      db.run(
+        "INSERT INTO digests (chat_id, text, created_by) VALUES (?, ?, ?)",
+        [key, write.digest, sleepId],
+      );
+    }
+
+    for (const noteId of write.notesDone) {
+      db.run("UPDATE notes SET processed_by = ? WHERE id = ? AND chat_id = ?", [
+        sleepId,
+        noteId,
+        key,
+      ]);
+    }
+
+    return { sleepId, episodeIds, loreIds };
+  })();
+}
+
+export function lastSleep(chatId: number | string): SleepRecord | undefined {
+  const row = getMemoryDb()
+    .query("SELECT * FROM sleeps WHERE chat_id = ? ORDER BY id DESC LIMIT 1")
+    .get(chatKey(chatId)) as SleepRow | null;
+  return row ? sleepFromRow(row) : undefined;
+}
+
+export function lastSleptMessageId(
+  chatId: number | string,
+): number | undefined {
+  return lastSleep(chatId)?.toMessageId;
+}
+
+/** Токены, потраченные снами с момента `since`, входные и выходные вместе. */
+export function tokensSince(chatId: number | string, since: Date): number {
+  const row = getMemoryDb()
+    .query(
+      `SELECT COALESCE(SUM(input_tokens + output_tokens), 0) AS n FROM sleeps
+       WHERE chat_id = ? AND finished_at >= ?`,
+    )
+    .get(chatKey(chatId), since.toISOString()) as { n: number };
+  return row.n;
+}
+
+/**
+ * Откатывает последний сон: удаляет созданное им и открывает закрытое,
+ * кроме забытого. Забытое остаётся забытым, даже если сон отменён.
+ */
+export function undoLastSleep(chatId: number | string): boolean {
+  const db = getMemoryDb();
+  const key = chatKey(chatId);
+  const sleep = lastSleep(key);
+  if (!sleep) {
+    return false;
+  }
+
+  db.transaction(() => {
+    const id = sleep.id;
+    db.run(
+      `DELETE FROM episodes_fts WHERE rowid IN
+         (SELECT id FROM episodes WHERE created_by = ?1 AND chat_id = ?2)`,
+      [id, key],
+    );
+    db.run(
+      `DELETE FROM lore_fts WHERE rowid IN
+         (SELECT id FROM lore WHERE created_by = ?1 AND chat_id = ?2)`,
+      [id, key],
+    );
+    for (const table of ["episodes", "lore", "people_lines", "digests"]) {
+      db.run(`DELETE FROM ${table} WHERE created_by = ? AND chat_id = ?`, [
+        id,
+        key,
+      ]);
+    }
+    db.run("DELETE FROM aliases WHERE created_by = ? AND chat_id = ?", [
+      id,
+      key,
+    ]);
+    for (const table of ["people_lines", "lore"]) {
+      db.run(
+        `UPDATE ${table} SET until = NULL, closed_by = NULL, close_reason = NULL
+         WHERE closed_by = ? AND chat_id = ? AND close_reason = 'outdated'`,
+        [id, key],
+      );
+    }
+    db.run("UPDATE notes SET processed_by = NULL WHERE processed_by = ?", [id]);
+    db.run("DELETE FROM sleeps WHERE id = ?", [id]);
+  })();
+  return true;
+}
+
+/** Стирает всё производное от архива; сам архив и заметки остаются. */
+export function clearDerived(
+  chatId: number | string,
+  opts?: { keepForgets?: boolean },
+): void {
+  const db = getMemoryDb();
+  const key = chatKey(chatId);
+  db.transaction(() => {
+    db.run(
+      "DELETE FROM episodes_fts WHERE rowid IN (SELECT id FROM episodes WHERE chat_id = ?)",
+      [key],
+    );
+    db.run(
+      "DELETE FROM lore_fts WHERE rowid IN (SELECT id FROM lore WHERE chat_id = ?)",
+      [key],
+    );
+    for (const table of [
+      "people_lines",
+      "episodes",
+      "lore",
+      "digests",
+      "mentions",
+      "sleeps",
+    ]) {
+      db.run(`DELETE FROM ${table} WHERE chat_id = ?`, [key]);
+    }
+    db.run("DELETE FROM aliases WHERE chat_id = ? AND origin = 'sleep'", [key]);
+    if (!opts?.keepForgets) {
+      db.run("DELETE FROM forgets WHERE chat_id = ?", [key]);
+    }
+  })();
+}
+
+export function activeCard(
+  chatId: number | string,
+  personId: number,
+): CardLine[] {
+  const rows = getMemoryDb()
+    .query(
+      `SELECT * FROM people_lines
+       WHERE chat_id = ? AND person_id = ? AND closed_by IS NULL ORDER BY id`,
+    )
+    .all(chatKey(chatId), personId) as CardRow[];
+  return rows.map(cardFromRow);
+}
+
+export function getDigest(chatId: number | string): string | undefined {
+  const row = getMemoryDb()
+    .query(
+      "SELECT text FROM digests WHERE chat_id = ? ORDER BY id DESC LIMIT 1",
+    )
+    .get(chatKey(chatId)) as { text: string } | null;
+  return row?.text;
+}
+
+export function getEpisode(id: number): Episode | undefined {
+  const row = getMemoryDb()
+    .query("SELECT * FROM episodes WHERE id = ?")
+    .get(id) as EpisodeRow | null;
+  return row ? episodeFromRow(row) : undefined;
+}
+
+export function getLoreItem(id: number): LoreItem | undefined {
+  const row = getMemoryDb()
+    .query("SELECT * FROM lore WHERE id = ?")
+    .get(id) as LoreRow | null;
+  return row ? loreFromRow(row) : undefined;
+}
+
+export function countDerived(chatId: number | string): {
+  people: number;
+  episodes: number;
+  lore: number;
+} {
+  const key = chatKey(chatId);
+  const count = (sql: string) =>
+    (getMemoryDb().query(sql).get(key) as { n: number }).n;
+  return {
+    people: count(
+      "SELECT COUNT(DISTINCT person_id) AS n FROM people_lines WHERE chat_id = ? AND closed_by IS NULL",
+    ),
+    episodes: count("SELECT COUNT(*) AS n FROM episodes WHERE chat_id = ?"),
+    lore: count(
+      "SELECT COUNT(*) AS n FROM lore WHERE chat_id = ? AND closed_by IS NULL",
+    ),
+  };
+}
+
+export function forgetList(
+  chatId: number | string,
+): { text: string; authorId?: number; createdAt: string }[] {
+  const rows = getMemoryDb()
+    .query(
+      "SELECT text, author_id, created_at FROM forgets WHERE chat_id = ? ORDER BY id",
+    )
+    .all(chatKey(chatId)) as {
+    text: string;
+    author_id: number | null;
+    created_at: string;
+  }[];
+  return rows.map((row) => ({
+    text: row.text,
+    authorId: row.author_id ?? undefined,
+    createdAt: row.created_at,
+  }));
+}
+
+const dayOf = (date: Date): string => date.toISOString().slice(0, 10);
+
+/** Чем выше rank, тем лучше: это инвертированный bm25 с весами колонок. */
+export function searchEpisodes(
+  chatId: number | string,
+  terms: string[],
+  opts?: { from?: Date; to?: Date; limit?: number },
+): { episode: Episode; rank: number }[] {
+  const query = matchQuery(terms);
+  if (!query) {
+    return [];
+  }
+
+  const rows = getMemoryDb()
+    .query(
+      `SELECT e.*, -bm25(episodes_fts, 4.0, 3.0, 2.0, 1.0) AS rank
+       FROM episodes_fts
+       JOIN episodes e ON e.id = episodes_fts.rowid
+       WHERE episodes_fts MATCH ?1 AND e.chat_id = ?2
+         AND e.date >= ?3 AND e.date <= ?4
+       ORDER BY rank DESC, e.id DESC
+       LIMIT ?5`,
+    )
+    .all(
+      query,
+      chatKey(chatId),
+      opts?.from ? dayOf(opts.from) : "",
+      opts?.to ? dayOf(opts.to) : "9999-12-31",
+      opts?.limit ?? 10,
+    ) as (EpisodeRow & { rank: number })[];
+  return rows.map((row) => ({ episode: episodeFromRow(row), rank: row.rank }));
+}
+
+/** Только действующие записи; слово в триггере весит больше, чем в тексте. */
+export function searchLore(
+  chatId: number | string,
+  terms: string[],
+  opts?: { limit?: number },
+): { item: LoreItem; rank: number }[] {
+  const query = matchQuery(terms);
+  if (!query) {
+    return [];
+  }
+
+  const rows = getMemoryDb()
+    .query(
+      `SELECT l.*, -bm25(lore_fts, 3.0, 1.0) AS rank
+       FROM lore_fts
+       JOIN lore l ON l.id = lore_fts.rowid
+       WHERE lore_fts MATCH ?1 AND l.chat_id = ?2 AND l.closed_by IS NULL
+       ORDER BY rank DESC, l.id DESC
+       LIMIT ?3`,
+    )
+    .all(query, chatKey(chatId), opts?.limit ?? 10) as (LoreRow & {
+    rank: number;
+  })[];
+  return rows.map((row) => ({ item: loreFromRow(row), rank: row.rank }));
+}
+
+/** Действующие строки карточек, в которых встречается хоть один из стеммов. */
+export function searchCardLines(
+  chatId: number | string,
+  terms: string[],
+): CardLine[] {
+  if (terms.length === 0) {
+    return [];
+  }
+
+  const rows = getMemoryDb()
+    .query(
+      "SELECT * FROM people_lines WHERE chat_id = ? AND closed_by IS NULL ORDER BY id",
+    )
+    .all(chatKey(chatId)) as (CardRow & { norm: string })[];
+  return rows
+    .filter((row) => {
+      const stems = new Set(row.norm.split(" "));
+      return terms.some((term) => stems.has(term));
+    })
+    .map(cardFromRow);
+}

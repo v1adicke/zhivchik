@@ -1,6 +1,7 @@
 import { isEnrichedMediaLabel, type SavedMessage } from "../session";
 import { indexTerms } from "../text-search";
 import { getMemoryDb } from "./db";
+import { seedTelegramAliases } from "./people";
 
 export type ChatParticipant = {
   name: string;
@@ -193,6 +194,7 @@ export function rememberMessage(
        WHERE chat_id = ?1 AND id = ?2`,
       params(key, merged) as never,
     );
+    seedTelegramAliases(key, merged);
     return false;
   }
 
@@ -204,6 +206,7 @@ export function rememberMessage(
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)`,
     params(key, message) as never,
   );
+  seedTelegramAliases(key, message);
   return true;
 }
 
