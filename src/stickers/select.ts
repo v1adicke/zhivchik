@@ -1,0 +1,113 @@
+import { generateObject } from "ai";
+import { z } from "zod";
+import { stickerPickerModel } from "../ai/model-registry";
+import { STICKER_SHORTLIST_LIMIT } from "../types";
+import {
+  getUsableStickers,
+  pickStickerCandidates,
+  type StickerEntry,
+} from "./library";
+
+export type StickerSelection = {
+  /** Что уйдёт модели в описание тула sendSticker. */
+  candidates: StickerEntry[];
+  /** Влезла ли библиотека целиком — тогда отбирать было не по чему. */
+  complete: boolean;
+  /** Отбирала ли модель по смыслу (иначе — по словам и популярности). */
+  semantic: boolean;
+};
+
+const shortlistSchema = z.object({
+  stickerIds: z
+    .array(z.string())
+    .max(STICKER_SHORTLIST_LIMIT)
+    .describe("id подходящих стикеров, самые уместные первыми"),
+});
+
+const SYSTEM_PROMPT = `Ты подбираешь стикеры для чат-бота, который отыгрывает персонажа в чате.
+Тебе дают сообщение из чата и каталог стикеров с описаниями. Верни id тех, которые уместно кинуть в ответ на это сообщение.
+Отбирай по смыслу и настроению, а не по совпадению слов: описание «кот с растерянной мордой» подходит под растерянность, даже если слова «кот» в сообщении нет.
+Порядок важен — самые уместные первыми. Бери только то, что действительно ложится; если подходит три стикера, верни три, а не двадцать.
+Если не подходит вообще ничего, верни пустой список. Не выдумывай id, которых нет в каталоге.`;
+
+function formatCatalog(entries: StickerEntry[]): string {
+  return entries.map((entry) => `${entry.id}: ${entry.description}`).join("\n");
+}
+
+async function askModelForShortlist(
+  query: string,
+  usable: StickerEntry[],
+): Promise<StickerEntry[]> {
+  const result = await generateObject({
+    model: stickerPickerModel,
+    schema: shortlistSchema,
+    system: SYSTEM_PROMPT,
+    temperature: 0,
+    // Ответ — короткий список id, но модель reasoning-овая, и на тесном
+    // лимите она обрывала JSON на полуслове.
+    maxOutputTokens: 800,
+    prompt: [
+      "Сообщение из чата:",
+      query,
+      "",
+      `Каталог стикеров (не больше ${STICKER_SHORTLIST_LIMIT} в ответе):`,
+      formatCatalog(usable),
+    ].join("\n"),
+  });
+
+  // Модель вполне может выдумать id, поэтому сверяем с каталогом.
+  const byId = new Map(usable.map((entry) => [entry.id, entry]));
+  return result.object.stickerIds
+    .map((id) => byId.get(id))
+    .filter((entry): entry is StickerEntry => entry != null)
+    .slice(0, STICKER_SHORTLIST_LIMIT);
+}
+
+/**
+ * Отбирает стикеры, которые увидит основная модель.
+ *
+ * Пока библиотека влезает в лимит — уходит целиком, и никакого отбора не
+ * нужно: пусть решает та модель, что пишет ответ. Когда переросла, отбор
+ * делает дешёвая модель по смыслу описаний. Раньше на этом месте было
+ * совпадение слов сырого сообщения с описаниями: на «ну и хуйню вы
+ * придумали» оно не находило ничего и отдавало просто популярные.
+ *
+ * Любой сбой отбора роняет нас обратно на слова и популярность —
+ * молчание из-за недоступной служебной модели было бы хуже.
+ */
+export async function selectStickerCandidates({
+  query,
+  limit,
+}: {
+  query: string;
+  limit: number;
+}): Promise<StickerSelection> {
+  const usable = await getUsableStickers();
+
+  if (usable.length <= limit) {
+    return { candidates: usable, complete: true, semantic: false };
+  }
+
+  const fallback = async (): Promise<StickerSelection> => ({
+    candidates: await pickStickerCandidates({ query, limit }),
+    complete: false,
+    semantic: false,
+  });
+
+  // Без текста отбирать не по чему: у сообщения могло не быть ни подписи,
+  // ни слов — только картинка или стикер.
+  if (query.trim().length === 0) {
+    return fallback();
+  }
+
+  try {
+    const picked = await askModelForShortlist(query, usable);
+    if (picked.length > 0) {
+      return { candidates: picked, complete: false, semantic: true };
+    }
+  } catch (error) {
+    console.error("[stickers] отбор кандидатов не удался:", error);
+  }
+
+  return fallback();
+}

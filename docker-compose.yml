@@ -1,0 +1,12 @@
+services:
+  tgbot:
+    platform: linux/amd64
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      - NODE_ENV=production
+      - TELEGRAM_API_KEY=${TELEGRAM_API_KEY}
+    volumes:
+      - ./data:/app/data
