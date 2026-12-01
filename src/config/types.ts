@@ -2,7 +2,11 @@ import type { StickerEntry } from "../stickers/library";
 
 export type CoreRulesMode = "default" | "none" | "file";
 
-export type ServiceKind = "classifier" | "stickerPicker" | "vision" | "mediaVision";
+export type ServiceKind =
+  | "classifier"
+  | "stickerPicker"
+  | "vision"
+  | "mediaVision";
 
 export type SettingField =
   | "name"

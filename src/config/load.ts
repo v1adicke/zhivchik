@@ -127,7 +127,6 @@ function checkModels(config: BotConfig): void {
       fail(`${path}.reasoning`, "работает только с openrouter");
     }
   }
-
 }
 
 function lockedFields(file: BotFile, hasPersona: boolean): SettingField[] {

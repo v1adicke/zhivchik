@@ -103,3 +103,13 @@ test("readme covers env vars and commands and stays short", async () => {
   expect(readme.split("\n").length).toBeLessThanOrEqual(100);
   expect((await read("DEPLOY.md")).split("\n").length).toBeLessThanOrEqual(120);
 });
+
+test("only the root config and data folders are ignored", () => {
+  const ignored = (path: string) =>
+    Bun.spawnSync(["git", "check-ignore", "--no-index", "-q", path])
+      .exitCode === 0;
+  expect(ignored("config/bot.yaml")).toBe(true);
+  expect(ignored("data/settings.json")).toBe(true);
+  expect(ignored("src/config/new.ts")).toBe(false);
+  expect(ignored("src/data/new.ts")).toBe(false);
+});
