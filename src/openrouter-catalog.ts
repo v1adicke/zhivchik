@@ -13,7 +13,8 @@ type RawModel = {
   supported_parameters?: string[];
 };
 
-const CATALOG_URL = "https://openrouter.ai/api/v1/models";
+// без output_modalities=all каталог не отдаёт модели картинок и голоса
+const CATALOG_URL = "https://openrouter.ai/api/v1/models?output_modalities=all";
 const CACHE_MS = 10 * 60 * 1000;
 
 let cache: { at: number; models: Map<string, CatalogModel> } | null = null;

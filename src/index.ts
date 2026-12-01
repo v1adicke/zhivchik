@@ -28,6 +28,7 @@ import {
   denyCommand,
   whitelistCommand,
 } from "./access";
+import { registerSetup, setupGate } from "./setup";
 import { unpromptedStickers } from "./unprompted";
 import { ingestMessageMedia } from "./media/ingest";
 import { resumeStickerDescriptions } from "./stickers/ingest";
@@ -123,6 +124,9 @@ bot.use(async (ctx, next) => {
 
   await next();
 });
+
+registerSetup(bot);
+bot.use(setupGate());
 
 // Выше accessControl: влезать бот должен на реплики всех участников чата,
 // а не только тех, кто в вайтлисте пользователей. Ограничитель здесь свой —

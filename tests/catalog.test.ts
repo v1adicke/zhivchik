@@ -3,6 +3,7 @@ import { clearCatalogCache, lookupModel } from "../src/openrouter-catalog";
 
 const realFetch = globalThis.fetch;
 let fetchCalls = 0;
+let lastUrl = "";
 
 const catalog = {
   data: [
@@ -24,8 +25,9 @@ const catalog = {
 beforeEach(() => {
   clearCatalogCache();
   fetchCalls = 0;
-  globalThis.fetch = (async () => {
+  globalThis.fetch = (async (input: string | URL) => {
     fetchCalls++;
+    lastUrl = String(input);
     return Response.json(catalog);
   }) as unknown as typeof fetch;
 });
@@ -64,4 +66,11 @@ test("catalog http error throws", async () => {
   globalThis.fetch = (async () =>
     new Response("down", { status: 503 })) as unknown as typeof fetch;
   await expect(lookupModel("x/m")).rejects.toThrow(/503/);
+});
+
+test("catalog includes image and audio models", async () => {
+  await lookupModel("x/m");
+  expect(lastUrl).toBe(
+    "https://openrouter.ai/api/v1/models?output_modalities=all",
+  );
 });

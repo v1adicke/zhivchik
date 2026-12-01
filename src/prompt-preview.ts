@@ -2,7 +2,7 @@ import { supportsTools } from "./ai/model-registry";
 import { buildSystemPrompt } from "./ai/prompts";
 import { setConfig, withTelegramName } from "./config";
 import { buildTextProtocolPrompt } from "./tools";
-import { isUnpromptedEnabled } from "./unprompted";
+import { unpromptedPossible } from "./unprompted";
 import { ConfigError, loadConfig } from "./config/load";
 
 const dir = process.argv[2] ?? process.env.CONFIG_DIR ?? "config";
@@ -36,7 +36,7 @@ try {
       }) + actions,
     ],
   ];
-  if (isUnpromptedEnabled(config)) {
+  if (unpromptedPossible(config)) {
     prompts.push([
       "незваный",
       buildSystemPrompt({

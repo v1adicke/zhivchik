@@ -1,7 +1,8 @@
 import type { MiddlewareFn, NextFunction } from "grammy";
 import { isAutoReplyChat } from "./access";
 import { askChatStream } from "./ai/chat";
-import { getConfig, stickersAvailable } from "./config";
+import { getConfig, getSettings, stickersAvailable } from "./config";
+import { isConfigured, type BotSettings } from "./settings";
 import type { BotConfig } from "./config/types";
 import { shouldButtIn } from "./ai/classify";
 import { buildChatContext } from "./context";
@@ -146,13 +147,23 @@ async function tryButtIn(ctx: MyContext): Promise<void> {
  * Работу делает фоном и сразу зовёт next(): это горячий путь, ждать здесь
  * два сетевых вызова нельзя.
  */
-export function isUnpromptedEnabled(config: BotConfig): boolean {
+export function unpromptedPossible(config: BotConfig): boolean {
   return config.features.unpromptedStickers && stickersAvailable(config);
+}
+
+export function isUnpromptedEnabled(
+  config: BotConfig,
+  settings: BotSettings,
+): boolean {
+  return unpromptedPossible(config) && isConfigured(config, settings);
 }
 
 export function unpromptedStickers(): MiddlewareFn<MyContext> {
   return async (ctx: MyContext, next: NextFunction) => {
-    if (isUnpromptedEnabled(getConfig()) && (await passesCheapGates(ctx))) {
+    if (
+      isUnpromptedEnabled(getConfig(), getSettings()) &&
+      (await passesCheapGates(ctx))
+    ) {
       void tryButtIn(ctx).catch((error: unknown) => {
         console.error("[unprompted] не удалось:", error);
       });

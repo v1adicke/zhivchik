@@ -62,21 +62,26 @@ test("feature switches remove tools", () => {
   expect(tools).toContain("reactToMessage");
 });
 
-test("unprompted stickers need stickers to exist", () => {
-  expect(isUnpromptedEnabled(testConfig())).toBe(false);
+test("unprompted stickers need stickers and a configured bot", () => {
+  const ready = { openrouterApiKey: "k" };
+  const base = testConfig({ name: "Саша", persona: "ЛОР" });
+  expect(isUnpromptedEnabled(base, ready)).toBe(false);
   const withIngest = testConfig({
-    features: { ...testConfig().features, mediaIngest: true },
+    name: "Саша",
+    persona: "ЛОР",
+    features: { ...base.features, mediaIngest: true },
   });
-  expect(isUnpromptedEnabled(withIngest)).toBe(true);
+  expect(isUnpromptedEnabled(withIngest, ready)).toBe(true);
+  expect(isUnpromptedEnabled({ ...withIngest, persona: "" }, ready)).toBe(
+    false,
+  );
   expect(
     isUnpromptedEnabled(
-      testConfig({
-        features: {
-          ...testConfig().features,
-          mediaIngest: true,
-          unpromptedStickers: false,
-        },
-      }),
+      {
+        ...withIngest,
+        features: { ...withIngest.features, unpromptedStickers: false },
+      },
+      ready,
     ),
   ).toBe(false);
 });
