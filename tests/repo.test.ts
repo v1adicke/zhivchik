@@ -29,3 +29,56 @@ test("compose takes secrets from .env and mounts config read-only", async () => 
     expect.arrayContaining(["./config:/app/config:ro", "./data:/app/data"]),
   );
 });
+
+type Step = { uses?: string; run?: string; with?: Record<string, unknown> };
+type Workflow = {
+  on: unknown;
+  permissions?: Record<string, string>;
+  jobs: Record<
+    string,
+    { needs?: string | string[]; uses?: string; steps?: Step[] }
+  >;
+};
+
+const workflow = async (name: string) =>
+  Bun.YAML.parse(await read(`.github/workflows/${name}`)) as Workflow;
+const steps = (w: Workflow) =>
+  Object.values(w.jobs).flatMap((job) => job.steps ?? []);
+
+test("ci runs every check on the pinned bun", async () => {
+  const ci = await workflow("ci.yml");
+  const commands = steps(ci)
+    .map((step) => step.run ?? "")
+    .join("\n");
+  for (const command of [
+    "bun install --frozen-lockfile",
+    "bun run typecheck",
+    "bun run lint",
+    "bun run format:check",
+    "bun run test",
+  ]) {
+    expect(commands).toContain(command);
+  }
+  const setup = steps(ci).find((step) =>
+    step.uses?.startsWith("oven-sh/setup-bun"),
+  );
+  expect(setup?.with?.["bun-version"]).toBe("1.4.4");
+});
+
+test("release builds the image only after checks, on version tags", async () => {
+  const release = await workflow("release.yml");
+  expect(JSON.stringify(release.on)).toContain("v*");
+  expect(release.permissions?.packages).toBe("write");
+  const image = Object.values(release.jobs).find((job) =>
+    (job.steps ?? []).some((step) =>
+      step.uses?.startsWith("docker/build-push-action"),
+    ),
+  );
+  expect(image?.needs).toBeDefined();
+  expect(JSON.stringify(image)).toContain("ghcr.io");
+});
+
+test("release reuses the ci checks", async () => {
+  const release = await workflow("release.yml");
+  expect(release.jobs.checks?.uses).toBe("./.github/workflows/ci.yml");
+});
