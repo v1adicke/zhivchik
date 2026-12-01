@@ -5,13 +5,7 @@ import {
   TELEGRAM_TOOL_DEFINITIONS,
   type TelegramToolContext,
 } from "../tools";
-import {
-  getChatModel,
-  supportsTools,
-  unpromptedModel,
-  UNPROMPTED_MODEL_ID,
-  type ChatModelId,
-} from "./model-registry";
+import { getChatModel, supportsTools, getServiceModel } from "./model-registry";
 import { getConfig } from "../config";
 import { buildMessages, type PromptImage } from "./prompt";
 import type { ChatContext } from "../context";
@@ -63,7 +57,7 @@ type AskChatParams = {
   userName: string;
   userMessage: string;
   context?: ChatContext;
-  modelId?: ChatModelId;
+  modelId?: string;
   telegramToolContext?: TelegramToolContext;
   images?: PromptImage[];
   chatTitle?: string;
@@ -128,7 +122,9 @@ export async function* askChatStream({
       : undefined;
 
   const result = streamText({
-    model: unprompted ? unpromptedModel : getChatModel(modelId),
+    model: unprompted
+      ? getServiceModel("stickerPicker")
+      : getChatModel(modelId),
     messages,
     tools,
     // searchStickers → sendSticker → ответ съедают три шага, плюс запас
@@ -141,7 +137,9 @@ export async function* askChatStream({
       recordInputs: shouldRecordAiTelemetryInputs(),
       recordOutputs: shouldRecordAiTelemetryOutputs(),
       metadata: {
-        modelId: unprompted ? UNPROMPTED_MODEL_ID : (modelId ?? "default"),
+        modelId: unprompted
+          ? getConfig().serviceModels.stickerPicker.model
+          : (modelId ?? "default"),
         chatType: chatType ?? "unknown",
         hasImages: Boolean(images?.length),
         hasTools: Boolean(tools),

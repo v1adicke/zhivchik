@@ -1,6 +1,6 @@
 import { generateObject } from "ai";
 import { z } from "zod";
-import { stickerPickerModel } from "../ai/model-registry";
+import { getServiceModel } from "../ai/model-registry";
 import { getConfig } from "../config";
 import type { BotConfig } from "../config/types";
 import { STICKER_SHORTLIST_LIMIT } from "../types";
@@ -46,7 +46,7 @@ async function askModelForShortlist(
   usable: StickerEntry[],
 ): Promise<StickerEntry[]> {
   const result = await generateObject({
-    model: stickerPickerModel,
+    model: getServiceModel("stickerPicker"),
     schema: shortlistSchema,
     system: buildStickerPickerPrompt(getConfig()),
     temperature: 0,

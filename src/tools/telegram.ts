@@ -7,6 +7,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { getImageModelId, getTtsSettings } from "../ai/model-registry";
 import { getConfig } from "../config";
 import { addChatMemoryFact, rememberMessage } from "../memory";
 import { enrichMediaLabel, toSavedMessage } from "../session";
@@ -49,12 +50,9 @@ export const TELEGRAM_REACTIONS = [
   "😡",
 ] as const;
 
-const GEMINI_TTS_MODEL = "google/gemini-3.1-flash-tts-preview";
-const GEMINI_MALE_VOICE = "Achird";
 const GEMINI_TTS_OUTPUT_FORMAT = "pcm";
 const GEMINI_TTS_SAMPLE_RATE = 24000;
 const GEMINI_TTS_CHANNELS = 1;
-const IMAGE_MODEL = "microsoft/mai-image-2.7-flash";
 const IMAGE_TIMEOUT_MS = 60_000;
 const FFMPEG_PATHS = [
   process.env.FFMPEG_PATH,
@@ -114,15 +112,12 @@ export const TELEGRAM_TOOL_DEFINITIONS = [
     description:
       "Generate a short spoken audio reply from text and send it as a Telegram voice message.",
     suppressesTextResponse: true,
-    model: GEMINI_TTS_MODEL,
-    voice: GEMINI_MALE_VOICE,
   },
   {
     name: "generateImage",
     description:
       "Draw an image or edit the attached one and send it as a Telegram photo.",
     suppressesTextResponse: true,
-    model: IMAGE_MODEL,
   },
 ] as const;
 
@@ -186,6 +181,7 @@ async function generateGeminiSpeech({
   }
 
   const input = instructions ? `${instructions}\n${text}` : text;
+  const tts = getTtsSettings();
   const response = await fetch("https://openrouter.ai/api/v1/audio/speech", {
     method: "POST",
     headers: {
@@ -193,9 +189,9 @@ async function generateGeminiSpeech({
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model: GEMINI_TTS_MODEL,
+      model: tts.model,
       input,
-      voice: GEMINI_MALE_VOICE,
+      voice: tts.voice,
       response_format: GEMINI_TTS_OUTPUT_FORMAT,
     }),
   });
@@ -295,7 +291,7 @@ async function generateOpenRouterImage({
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model: IMAGE_MODEL,
+      model: getImageModelId(),
       prompt,
       response_format: "b64_json",
       ...(sources.length > 0

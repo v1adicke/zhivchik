@@ -2,7 +2,7 @@ import { generateObject, NoObjectGeneratedError } from "ai";
 import { z } from "zod";
 import { getConfig } from "../config";
 import type { BotConfig } from "../config/types";
-import { classifierModel } from "./model-registry";
+import { getServiceModel } from "./model-registry";
 import { formatTranscript } from "./prompts";
 import type { SavedMessage } from "../session";
 
@@ -118,7 +118,7 @@ async function classify({
   const config = getConfig();
   const botLabel = `${config.name} (бот)`;
   const result = await generateObject({
-    model: classifierModel,
+    model: getServiceModel("classifier"),
     schema: verdictSchema,
     system: buildClassifierPrompt(config),
     temperature: 0,

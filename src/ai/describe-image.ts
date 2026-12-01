@@ -1,9 +1,5 @@
 import { generateText } from "ai";
-import {
-  getChatModel,
-  MEDIA_VISION_MODEL_ID,
-  VISION_MODEL_ID,
-} from "./model-registry";
+import { getServiceModel } from "./model-registry";
 
 export type DescribableImage = {
   image: Uint8Array;
@@ -33,13 +29,13 @@ async function withDescriptionSlot<T>(task: () => Promise<T>): Promise<T> {
 }
 
 async function askVisionModel({
-  modelId,
+  kind,
   system,
   prompt,
   image,
   maxOutputTokens,
 }: {
-  modelId: string;
+  kind: "vision" | "mediaVision";
   system: string;
   prompt: string;
   image: DescribableImage;
@@ -47,7 +43,7 @@ async function askVisionModel({
 }): Promise<string> {
   const result = await withDescriptionSlot(() =>
     generateText({
-      model: getChatModel(modelId),
+      model: getServiceModel(kind),
       system,
       maxOutputTokens,
       messages: [
@@ -91,7 +87,7 @@ export async function describeSticker({
     .join(" ");
 
   const description = await askVisionModel({
-    modelId: MEDIA_VISION_MODEL_ID,
+    kind: "mediaVision",
     system:
       "Ты описываешь стикеры для каталога. Отвечай одной строкой по-русски, без вступлений, кавычек и markdown.",
     prompt: [
@@ -145,7 +141,7 @@ export async function describeAttachment({
 }): Promise<string> {
   const subject = ATTACHMENT_SUBJECT[kind];
   const description = await askVisionModel({
-    modelId: MEDIA_VISION_MODEL_ID,
+    kind: "mediaVision",
     system:
       "Ты описываешь вложения из чата для архива, чтобы по описанию можно было вспомнить, что там было. Отвечай одной строкой по-русски, без вступлений, кавычек и markdown.",
     prompt: [
@@ -173,7 +169,7 @@ export async function describeAttachment({
  */
 export async function describeImage(image: DescribableImage): Promise<string> {
   const description = await askVisionModel({
-    modelId: VISION_MODEL_ID,
+    kind: "vision",
     system:
       "Ты описываешь изображения для собеседника, который их не видит. Отвечай по-русски, без вступлений и markdown.",
     prompt:

@@ -1,0 +1,131 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { generateText } from "ai";
+import {
+  getChatModel,
+  getChatModelId,
+  getChatModels,
+  getImageModelId,
+  getServiceModel,
+  getTtsSettings,
+  supportsTools,
+  supportsVision,
+} from "../src/ai/model-registry";
+import { setConfig } from "../src/config";
+import type { ModelConfig } from "../src/config/types";
+import { testConfig } from "./helpers";
+
+type Body = {
+  model?: string;
+  provider?: Record<string, unknown>;
+  reasoning?: unknown;
+};
+type Request = { url: string; headers: Headers; body: Body };
+let last: Request;
+const realFetch = globalThis.fetch;
+
+beforeAll(() => {
+  process.env.OPENROUTER_API_KEY ??= "test";
+  globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+    last = {
+      url: String(input),
+      headers: new Headers(init?.headers),
+      body: JSON.parse(String(init?.body ?? "{}")),
+    };
+    return Response.json({
+      id: "gen",
+      object: "chat.completion",
+      created: 1,
+      model: last.body.model,
+      choices: [
+        {
+          index: 0,
+          message: { role: "assistant", content: "ok" },
+          finish_reason: "stop",
+        },
+      ],
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    });
+  }) as typeof fetch;
+});
+
+afterAll(() => {
+  globalThis.fetch = realFetch;
+});
+
+const models: ModelConfig[] = [
+  {
+    id: "glm",
+    label: "GLM",
+    provider: "openrouter",
+    model: "z-ai/glm-5.2",
+    vision: false,
+    tools: true,
+    providerOrder: ["baidu/fp8"],
+  },
+  {
+    id: "y",
+    label: "Y",
+    provider: "yandex",
+    model: "gpt://folder/model",
+    vision: false,
+    tools: false,
+  },
+];
+const providers = {
+  yandex: {
+    type: "openai-compatible" as const,
+    baseUrl: "https://llm.example.test/v1",
+    apiKeyEnv: "TEST_Y_KEY",
+  },
+};
+
+test("model list, fallback and flags", () => {
+  setConfig(testConfig({ models, providers, defaultModel: "glm" }));
+  expect(getChatModels().map((model) => model.id)).toEqual(["glm", "y"]);
+  expect(getChatModelId("removed-model")).toBe("glm");
+  expect(getChatModelId("y")).toBe("y");
+  expect([supportsTools("y"), supportsTools("glm")]).toEqual([false, true]);
+  expect(supportsVision("glm")).toBe(false);
+});
+
+test("openrouter model sends provider order", async () => {
+  setConfig(testConfig({ models, providers, defaultModel: "glm" }));
+  await generateText({ model: getChatModel("glm"), prompt: "hi" });
+  expect(last.url).toBe("https://openrouter.ai/api/v1/chat/completions");
+  expect(last.body.model).toBe("z-ai/glm-5.2");
+  expect(last.body.provider).toEqual({
+    order: ["baidu/fp8"],
+    allow_fallbacks: false,
+  });
+});
+
+test("openai-compatible model hits its base url with its key", async () => {
+  process.env.TEST_Y_KEY = "secret";
+  setConfig(testConfig({ models, providers, defaultModel: "glm" }));
+  await generateText({ model: getChatModel("y"), prompt: "hi" });
+  expect(last.url).toBe("https://llm.example.test/v1/chat/completions");
+  expect(last.headers.get("authorization")).toBe("Bearer secret");
+  expect(last.body.model).toBe("gpt://folder/model");
+});
+
+test("service model with low reasoning requires parameters", async () => {
+  setConfig(testConfig());
+  await generateText({ model: getServiceModel("classifier"), prompt: "hi" });
+  expect(last.body.model).toBe("openai/gpt-oss-120b");
+  expect(last.body.reasoning).toEqual({ effort: "low" });
+  expect(last.body.provider?.require_parameters).toBe(true);
+});
+
+test("image and tts models come from config", () => {
+  setConfig(
+    testConfig({
+      serviceModels: {
+        ...testConfig().serviceModels,
+        image: { model: "x/image" },
+        tts: { model: "x/tts", voice: "Voice" },
+      },
+    }),
+  );
+  expect(getImageModelId()).toBe("x/image");
+  expect(getTtsSettings()).toEqual({ model: "x/tts", voice: "Voice" });
+});
