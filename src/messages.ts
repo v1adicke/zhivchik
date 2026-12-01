@@ -4,21 +4,15 @@ import { describeImage } from "./ai/describe-image";
 import { supportsVision } from "./ai/model-registry";
 import { buildChatContext } from "./context";
 import { rememberMessage, resetChatContext } from "./memory";
+import { getConfig } from "./config";
+import { findRefusal, formatRefusal } from "./refusal";
 import { getSessionModelId, toSavedMessage } from "./session";
 import { getStickerById } from "./stickers/library";
 import { selectStickerCandidates } from "./stickers/select";
 import { downloadTelegramImage, getLargestPhoto } from "./telegram-files";
-import {
-  escapeHtml,
-  replyInChunks,
-  TELEGRAM_MESSAGE_LIMIT,
-} from "./telegram-text";
+import { replyInChunks, TELEGRAM_MESSAGE_LIMIT } from "./telegram-text";
 import type { TelegramOutbox } from "./tools";
-import {
-  MODERATION_PHRASE,
-  STICKER_CANDIDATE_LIMIT,
-  type MyContext,
-} from "./types";
+import { STICKER_CANDIDATE_LIMIT, type MyContext } from "./types";
 
 type AiImage = { image: Uint8Array; mediaType?: string };
 
@@ -135,19 +129,6 @@ function appendMessageText(text: string, extra: string | undefined): string {
   return [text, extra].filter(Boolean).join("\n\n");
 }
 
-function formatModeration(text: string): string {
-  if (!text.includes(MODERATION_PHRASE)) {
-    return text;
-  }
-  if (text.trim() === MODERATION_PHRASE) {
-    return `<b>${MODERATION_PHRASE}</b>`;
-  }
-  // дальше текст уходит с parse_mode HTML, а модель вполне может написать < или &
-  return escapeHtml(text)
-    .replace(MODERATION_PHRASE, `\n\n<b>${MODERATION_PHRASE}</b>`)
-    .replace(/^\n+/, "");
-}
-
 function isForwardedOrReposted(msg: MyContext["msg"]): boolean {
   if (!msg) {
     return false;
@@ -191,11 +172,43 @@ export function shouldRespondToMessage(ctx: MyContext): boolean {
     return false;
   }
 
-  const name = escapeRegExp(ctx.me.first_name);
-  return new RegExp(
-    `(^|\\s|[.,!?:;\\-(])${name}(\\s|$|[.,!?:;\\-)])`,
-    "i",
-  ).test(text);
+  const { name, aliases } = getConfig();
+  return isAddressedByName(text, [name, ...aliases]);
+}
+
+export function isAddressedByName(text: string, names: string[]): boolean {
+  return names
+    .filter(Boolean)
+    .some((name) =>
+      new RegExp(
+        `(^|\\s|[.,!?:;\\-(])${escapeRegExp(name)}(\\s|$|[.,!?:;\\-)])`,
+        "i",
+      ).test(text),
+    );
+}
+
+export function stripAddress(
+  text: string,
+  names: string[],
+  botUsername?: string,
+): string {
+  let result = text;
+  for (const name of names.filter(Boolean)) {
+    result = result.replace(
+      new RegExp(
+        `^\\s*${escapeRegExp(name)}(?=$|[^\\p{L}\\p{N}])[\\s,:-]*`,
+        "iu",
+      ),
+      "",
+    );
+  }
+  if (botUsername) {
+    result = result.replace(
+      new RegExp(`@${escapeRegExp(botUsername)}\\b`, "ig"),
+      "",
+    );
+  }
+  return result.trim();
 }
 
 export async function handleMessage(ctx: MyContext): Promise<void> {
@@ -215,16 +228,12 @@ export async function handleMessage(ctx: MyContext): Promise<void> {
     const repliedMessage = userMessage.reply_to_message ?? null;
     const originalText = userMessage.text || userMessage.caption || "";
 
-    const cleanedText = originalText
-      .replace(
-        new RegExp(
-          `^\\s*${escapeRegExp(ctx.me.first_name)}(?:[\\s,:-]+)?`,
-          "i",
-        ),
-        "",
-      )
-      .replace(new RegExp(`@${ctx.me.username ?? ""}\\b`, "ig"), "")
-      .trim();
+    const config = getConfig();
+    const cleanedText = stripAddress(
+      originalText,
+      [config.name, ...config.aliases],
+      ctx.me.username,
+    );
 
     const modelId = getSessionModelId(ctx.session);
     const vision = supportsVision(modelId);
@@ -321,7 +330,10 @@ export async function handleMessage(ctx: MyContext): Promise<void> {
       }
 
       if (fullText.trim().length > 0) {
-        const formattedText = formatModeration(fullText);
+        const refusal = findRefusal(fullText, config.refusalPhrases);
+        const formattedText = refusal
+          ? formatRefusal(fullText, refusal)
+          : fullText;
         // В личке разбиением занимается @grammyjs/stream, а тут ответ
         // уходит целиком, и на длинном Telegram отвечал «text is too long».
         sent = await replyInChunks(ctx, formattedText, {
@@ -362,14 +374,15 @@ export async function handleMessage(ctx: MyContext): Promise<void> {
         });
         sent = Array.isArray(streamResult) ? streamResult : [streamResult];
 
-        if (fullText.includes(MODERATION_PHRASE)) {
+        const refusal = findRefusal(fullText, config.refusalPhrases);
+        if (refusal) {
           for (const msg of sent) {
-            if (msg.text?.includes(MODERATION_PHRASE)) {
+            if (msg.text?.includes(refusal)) {
               await ctx.api
                 .editMessageText(
                   msg.chat.id,
                   msg.message_id,
-                  formatModeration(msg.text),
+                  formatRefusal(msg.text, refusal),
                   { parse_mode: "HTML" },
                 )
                 .catch(() => {});
@@ -379,7 +392,8 @@ export async function handleMessage(ctx: MyContext): Promise<void> {
       }
     }
 
-    const moderated = fullText.includes(MODERATION_PHRASE);
+    const moderated =
+      findRefusal(fullText, config.refusalPhrases) !== undefined;
 
     if (moderated) {
       // Архив не трогаем — просто отрезаем токсичный контекст.

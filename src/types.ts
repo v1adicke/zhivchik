@@ -7,9 +7,6 @@ export type MyContext = StreamFlavor<
   Context & SessionFlavor<SessionData> & MenuFlavor
 >;
 
-export const MODERATION_PHRASE =
-  "Я не могу обсуждать эту тему. Давайте поговорим о чём-нибудь ещё.";
-
 /** Сколько последних сообщений чата всегда попадает в транскрипт. */
 export const RECENT_TRANSCRIPT_LIMIT = 60;
 /** Насколько глубоко разматываем цепочку реплаев. */

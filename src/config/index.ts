@@ -20,3 +20,10 @@ export function getConfig(): BotConfig {
 export function setConfig(config: BotConfig): void {
   current = config;
 }
+
+export function withTelegramName(
+  config: BotConfig,
+  firstName: string,
+): BotConfig {
+  return config.name ? config : { ...config, name: firstName };
+}

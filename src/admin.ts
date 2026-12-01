@@ -1,4 +1,5 @@
 import type { User } from "@grammyjs/types";
+import { getConfig } from "./config";
 
 export function parseAdminIds(raw: string): number[] {
   return raw
@@ -14,8 +15,12 @@ export function parseAdminIds(raw: string): number[] {
     });
 }
 
-const adminIds = new Set(parseAdminIds(process.env.ADMIN_IDS ?? ""));
-
 export function isAdmin(user: User | undefined): boolean {
-  return user != null && adminIds.has(user.id);
+  if (!user) {
+    return false;
+  }
+  return (
+    getConfig().admins.includes(user.id) ||
+    parseAdminIds(process.env.ADMIN_IDS ?? "").includes(user.id)
+  );
 }

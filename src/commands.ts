@@ -1,5 +1,6 @@
 import { CommandGroup } from "@grammyjs/commands";
 import type { CommandContext } from "grammy";
+import { getConfig } from "./config";
 import {
   clearChatMemory,
   getChatMemory,
@@ -16,7 +17,7 @@ import { settingsMenu, settingsMenuLabel } from "./menus/settings";
 export const botCommands = new CommandGroup<MyContext>();
 
 botCommands.command("start", "Запустить бота", async (ctx) => {
-  const sent = await ctx.reply("Привет!");
+  const sent = await ctx.reply(getConfig().startMessage);
   await rememberMessage(
     ctx.chat.id,
     toSavedMessage(sent, { botId: ctx.me.id, isFromMe: true }),

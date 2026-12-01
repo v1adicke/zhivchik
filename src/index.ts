@@ -4,6 +4,8 @@ import { autoRetry } from "@grammyjs/auto-retry";
 import { stream } from "@grammyjs/stream";
 
 import { initializeTelemetry, shutdownTelemetry } from "./telemetry";
+import { getConfig, initConfig, setConfig, withTelegramName } from "./config";
+import { parseAdminIds } from "./admin";
 import { flushMemory, rememberChatMeta, rememberMessage } from "./memory";
 import { initial, toSavedMessage } from "./session";
 import { fileSessionStorage } from "./session-storage";
@@ -30,7 +32,12 @@ if (!token) {
   throw new Error("TELEGRAM_API_KEY is required");
 }
 
+await initConfig();
+parseAdminIds(process.env.ADMIN_IDS ?? "");
+
 const bot = new Bot<MyContext>(token);
+await bot.init();
+setConfig(withTelegramName(getConfig(), bot.botInfo.first_name));
 
 // без своего обработчика grammY на первой же ошибке останавливает polling
 bot.catch((error) => {
