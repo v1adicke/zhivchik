@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { setConfig } from "../src/config";
 import { clearCatalogCache } from "../src/openrouter-catalog";
 import {
+  fieldLocked,
   modelSetting,
   parseSetupValue,
   setupGate,
@@ -170,4 +171,47 @@ test("a long persona pasted as text must come as a file", () => {
   expect(parseSetupValue("persona", long, { fromFile: true })).toEqual({
     persona: long,
   });
+});
+
+test("memory model comes from the catalog", async () => {
+  mockCatalog([catalogModel("x/strong", false, true)]);
+  expect(await modelSetting("memory", "x/strong", testConfig(), {})).toEqual({
+    serviceModels: {
+      memory: { provider: "openrouter", model: "x/strong", reasoning: "low" },
+    },
+  });
+  await expect(
+    modelSetting("memory", "x/missing", testConfig(), {}),
+  ).rejects.toThrow(/x\/missing/);
+});
+
+test("embedding model is checked with one embedding call", async () => {
+  const probed: string[] = [];
+  const works = async (model: { model: string }) =>
+    void probed.push(model.model);
+  expect(
+    await modelSetting("embedding", "x/embed", testConfig(), {}, works),
+  ).toEqual({
+    serviceModels: { embedding: { provider: "openrouter", model: "x/embed" } },
+  });
+  expect(probed).toEqual(["x/embed"]);
+
+  const broken = async () => {
+    throw new Error("no embeddings");
+  };
+  await expect(
+    modelSetting("embedding", "x/chat", testConfig(), {}, broken),
+  ).rejects.toThrow("Эта модель не считает эмбеддинги");
+});
+
+test("memory models are locked by the config", () => {
+  const config = testConfig({
+    locked: ["serviceModels.memory", "serviceModels.embedding"],
+  });
+  expect(fieldLocked("memory", config)).toBe(true);
+  expect(fieldLocked("embedding", config)).toBe(true);
+  expect(fieldLocked("memory", testConfig())).toBe(false);
+  expect(setupSummary(config, {})).toContain(
+    "Эмбеддинги: qwen/qwen3-embedding-8b (из конфига)",
+  );
 });

@@ -1,8 +1,11 @@
+import { embedMany } from "ai";
 import { InlineKeyboard, type Bot, type MiddlewareFn } from "grammy";
 import { isAdmin } from "./admin";
+import { getEmbeddingModel } from "./ai/model-registry";
 import { getConfig, getSettings, updateSettings } from "./config";
 import type {
   BotConfig,
+  EmbeddingModelConfig,
   ModelConfig,
   ServiceKind,
   SettingField,
@@ -23,7 +26,8 @@ export type TextField =
 
 export type ModelField =
   | "defaultModel"
-  | Exclude<ServiceKind, "memory">
+  | ServiceKind
+  | "embedding"
   | "image"
   | "ttsModel";
 
@@ -40,6 +44,8 @@ const MODEL_FIELDS: ModelField[] = [
   "stickerPicker",
   "vision",
   "mediaVision",
+  "memory",
+  "embedding",
   "image",
   "ttsModel",
 ];
@@ -58,6 +64,8 @@ const LABELS: Record<Field, string> = {
   stickerPicker: "Подбор стикеров",
   vision: "Описание картинок",
   mediaVision: "Описание медиа",
+  memory: "Модель памяти",
+  embedding: "Эмбеддинги",
   image: "Генерация картинок",
   ttsModel: "Модель голоса",
 };
@@ -84,6 +92,8 @@ const HINTS: Record<Field, string> = {
   stickerPicker: "Пришли id модели для подбора стикеров.",
   vision: "Пришли id модели, которая описывает картинки.",
   mediaVision: "Пришли id модели, которая описывает медиа для памяти.",
+  memory: "Пришли id модели, которая по ночам разбирает память чата.",
+  embedding: "Пришли id модели эмбеддингов для поиска по памяти.",
   image: "Пришли id модели для генерации картинок.",
   ttsModel: "Пришли id модели для голосовых.",
 };
@@ -102,6 +112,8 @@ const LOCKS: Record<Field, SettingField | undefined> = {
   stickerPicker: "serviceModels.stickerPicker",
   vision: "serviceModels.vision",
   mediaVision: "serviceModels.mediaVision",
+  memory: "serviceModels.memory",
+  embedding: "serviceModels.embedding",
   image: "serviceModels.image",
   ttsModel: "serviceModels.tts",
 };
@@ -184,11 +196,16 @@ export function parseSetupValue(
   }
 }
 
+async function probeEmbedding(model: EmbeddingModelConfig): Promise<void> {
+  await embedMany({ model: getEmbeddingModel(model), values: ["проверка"] });
+}
+
 export async function modelSetting(
   field: ModelField,
   id: string,
   config: BotConfig,
   settings: BotSettings,
+  probe: (model: EmbeddingModelConfig) => Promise<unknown> = probeEmbedding,
 ): Promise<BotSettings> {
   const modelId = id.trim();
   if (!/^[\w.-]+\/[\w.:-]+$/.test(modelId)) {
@@ -200,6 +217,19 @@ export async function modelSetting(
     throw new SetupError(
       "Модели заданы в конфиге, выбрать модель можно только там",
     );
+  }
+
+  if (field === "embedding") {
+    const embedding = {
+      provider: config.serviceModels.embedding.provider,
+      model: modelId,
+    };
+    try {
+      await probe(embedding);
+    } catch {
+      throw new SetupError("Эта модель не считает эмбеддинги");
+    }
+    return { serviceModels: { embedding } };
   }
 
   let model;
@@ -243,6 +273,7 @@ export async function modelSetting(
       };
     case "classifier":
     case "stickerPicker":
+    case "memory":
       return {
         serviceModels: {
           [field]: {
@@ -334,6 +365,7 @@ function keyboard(config: BotConfig): InlineKeyboard {
     ["timezoneOffsetHours", "defaultModel"],
     ["classifier", "stickerPicker"],
     ["vision", "mediaVision"],
+    ["memory", "embedding"],
     ["image", "ttsModel"],
     ["ttsVoice"],
   ];

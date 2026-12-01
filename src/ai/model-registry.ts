@@ -4,6 +4,7 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { getConfig, getSettings } from "../config";
 import type {
+  EmbeddingModelConfig,
   ModelConfig,
   ProviderConfig,
   ServiceKind,
@@ -146,8 +147,11 @@ export function getProviderType(
   return provider.type;
 }
 
-export function getEmbeddingModel(): EmbeddingModel {
-  const { provider: name, model } = getConfig().serviceModels.embedding;
+export function getEmbeddingModel(
+  override?: EmbeddingModelConfig,
+): EmbeddingModel {
+  const { provider: name, model } =
+    override ?? getConfig().serviceModels.embedding;
   if (name === "openrouter") {
     const key = getOpenRouterKey();
     if (!openrouterEmbeddings || openrouterEmbeddings.key !== key) {
