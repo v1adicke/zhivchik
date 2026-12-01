@@ -3,6 +3,7 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { getConfig, setConfig } from "../src/config";
 import {
   SLEEP_NIGHT_LIMITS,
+  SLEEP_RULES,
   activeCard,
   addNote,
   clearMemory,
@@ -14,6 +15,7 @@ import {
   lastSleptMessageId,
   openMemoryDb,
   pendingNotes,
+  recallMemory,
   refreshRareCards,
   rememberMessage,
   searchEpisodes,
@@ -514,6 +516,7 @@ test("a closed month asks for its summary", async () => {
       month: "2026-10",
       text: "итог октября: посиделки",
       tags: ["посиделки"],
+      sensitive: true,
     },
   });
   await sleepChat("1", { model, embed: fakeEmbed });
@@ -527,7 +530,29 @@ test("a closed month asks for its summary", async () => {
     date: "2026-10-01",
     firstMessageId: 2,
     lastMessageId: 10,
+    sensitive: true,
   });
+  const recalled = async (chatType: string) =>
+    (
+      await recallMemory({
+        chatId: 1,
+        chatType,
+        text: "итог октября про посиделки",
+        recent: [],
+        transcriptIds: new Set(),
+        now: new Date("2026-11-04T12:00:00Z"),
+      })
+    ).items.map((item) => item.ref);
+  const ref = `episode:${month!.episode.id}`;
+  expect(await recalled("supergroup")).not.toContain(ref);
+  expect(await recalled("private")).toContain(ref);
+});
+
+test("the digest and month summaries leave sensitive things out", () => {
+  expect(SLEEP_RULES).toContain(
+    "Выжимку и итог месяца бот держит в голове при всех, поэтому чувствительного в них не пиши",
+  );
+  expect(SLEEP_RULES).toContain("поставь ему sensitive: true");
 });
 
 test("a month summary nobody asked for is dropped", async () => {
@@ -535,7 +560,12 @@ test("a month summary nobody asked for is dropped", async () => {
   await sleepChat("1", {
     model: mockSleep({
       ...emptySleepResult(),
-      monthSummary: { month: "2026-10", text: "лишний итог", tags: [] },
+      monthSummary: {
+        month: "2026-10",
+        text: "лишний итог",
+        tags: [],
+        sensitive: false,
+      },
     }),
     embed: fakeEmbed,
   });

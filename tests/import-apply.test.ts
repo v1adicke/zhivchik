@@ -101,6 +101,7 @@ function validOut(): Out {
       month: "2026-05",
       text: "месяц знакомства",
       tags: ["май"],
+      sensitive: true,
     },
     "state/people.json": [
       {
@@ -295,12 +296,14 @@ test("episodes get dates from their first message, months get the first of the m
   await writeOut(validOut());
   await apply();
   const rows = getMemoryDb()
-    .query("SELECT date, kind FROM episodes WHERE chat_id = ? ORDER BY id")
+    .query(
+      "SELECT date, kind, sensitive FROM episodes WHERE chat_id = ? ORDER BY id",
+    )
     .all(chatId);
   expect(rows).toEqual([
-    { date: "2026-05-01", kind: "day" },
-    { date: "2026-05-02", kind: "day" },
-    { date: "2026-05-01", kind: "month" },
+    { date: "2026-05-01", kind: "day", sensitive: 0 },
+    { date: "2026-05-02", kind: "day", sensitive: 0 },
+    { date: "2026-05-01", kind: "month", sensitive: 1 },
   ]);
 });
 
