@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { describeConfig } from "../src/config";
+import { checkProviderKeys, describeConfig } from "../src/config";
 import { defaultConfig } from "../src/config/defaults";
 import { loadConfig } from "../src/config/load";
 import { restoreEnvAfterAll, writeConfigDir } from "./helpers";
 
-restoreEnvAfterAll(["TEST_Y_KEY", "TEST_MISSING_KEY"]);
+restoreEnvAfterAll(["TEST_Y_KEY", "TEST_MISSING_KEY", "TEST_IMAGES_KEY"]);
 
 test("no config dir gives defaults", async () => {
   const config = await loadConfig("/nonexistent/zhivchik-config");
@@ -193,4 +193,54 @@ test("startup summary warns about a missing openrouter key", async () => {
   expect(await describeConfig(dir, config, true)).not.toContain(
     "ключ OpenRouter",
   );
+});
+
+const ownImageProvider = `providers:
+  openai_images:
+    type: openai-compatible
+    base_url: https://api.openai.com/v1
+    api_key_env: TEST_IMAGES_KEY
+service_models:
+  image: { provider: openai_images, model: gpt-image-2.6-flare, quality: medium }
+`;
+
+test("image can go through an own provider", async () => {
+  const dir = await writeConfigDir({ "bot.yaml": ownImageProvider });
+  expect((await loadConfig(dir)).serviceModels.image).toEqual({
+    provider: "openai_images",
+    model: "gpt-image-2.6-flare",
+    quality: "medium",
+  });
+});
+
+test("an old image config still loads", async () => {
+  const dir = await writeConfigDir({
+    "bot.yaml": "service_models:\n  image: { model: x/y }\n",
+  });
+  expect((await loadConfig(dir)).serviceModels.image).toEqual({ model: "x/y" });
+});
+
+test("image provider must be declared", async () => {
+  const dir = await writeConfigDir({
+    "bot.yaml": "service_models:\n  image: { provider: nope, model: x/y }\n",
+  });
+  await expect(loadConfig(dir)).rejects.toThrow(
+    /service_models\.image\.provider.*nope/,
+  );
+});
+
+test("image quality needs an own provider", async () => {
+  const dir = await writeConfigDir({
+    "bot.yaml": "service_models:\n  image: { model: x/y, quality: high }\n",
+  });
+  await expect(loadConfig(dir)).rejects.toThrow(
+    /service_models\.image\.quality/,
+  );
+});
+
+test("the image provider key is checked at start", async () => {
+  delete process.env.TEST_IMAGES_KEY;
+  const dir = await writeConfigDir({ "bot.yaml": ownImageProvider });
+  const config = await loadConfig(dir);
+  expect(() => checkProviderKeys(config)).toThrow(/TEST_IMAGES_KEY/);
 });

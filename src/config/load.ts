@@ -127,6 +127,21 @@ function checkModels(config: BotConfig): void {
       fail(`${path}.reasoning`, "работает только с openrouter");
     }
   }
+
+  const image = config.serviceModels.image;
+  const ownImage = image.provider && image.provider !== "openrouter";
+  if (ownImage && !config.providers[image.provider!]) {
+    fail(
+      "service_models.image.provider",
+      `неизвестный провайдер "${image.provider}"`,
+    );
+  }
+  if (image.quality && !ownImage) {
+    fail(
+      "service_models.image.quality",
+      "работает только со своим провайдером",
+    );
+  }
 }
 
 function lockedFields(file: BotFile, hasPersona: boolean): SettingField[] {

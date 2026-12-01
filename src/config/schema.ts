@@ -71,7 +71,11 @@ export const botFileSchema = z
         vision: serviceModel.optional(),
         media_vision: serviceModel.optional(),
         image: z
-          .object({ model: z.string().min(1) })
+          .object({
+            provider: z.string().min(1).optional(),
+            model: z.string().min(1),
+            quality: z.enum(["low", "medium", "high", "auto"]).optional(),
+          })
           .strict()
           .optional(),
         tts: z

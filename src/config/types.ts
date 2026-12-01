@@ -1,5 +1,7 @@
 import type { StickerEntry } from "../stickers/library";
 
+export type ImageQuality = "low" | "medium" | "high" | "auto";
+
 export type CoreRulesMode = "default" | "none" | "file";
 
 export type ServiceKind =
@@ -82,7 +84,8 @@ export type BotConfig = {
     stickerPicker: ServiceModelConfig;
     vision: ServiceModelConfig;
     mediaVision: ServiceModelConfig;
-    image: { model: string };
+    // без provider картинки идут через OpenRouter
+    image: { model: string; provider?: string; quality?: ImageQuality };
     tts: { model: string; voice: string };
   };
   persona: string;

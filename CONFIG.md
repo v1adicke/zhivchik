@@ -136,10 +136,25 @@ service_models:
 | `sticker_picker` | отбирает стикеры-кандидаты из большой библиотеки     | `openai/gpt-oss-120b`, `reasoning: low`         |
 | `vision`         | описывает картинки для моделей без `vision`          | `google/gemini-3.1-flash-lite`                  |
 | `media_vision`   | описывает вложения для памяти                        | `google/gemini-3.1-flash-lite`                  |
-| `image`          | рисует картинки, поле `model`                        | `microsoft/mai-image-2.7-flash`                 |
+| `image`          | рисует картинки, поля `provider`, `model`, `quality` | `microsoft/mai-image-2.7-flash`                 |
 | `tts`            | записывает голосовые, поля `model` и `voice`         | `google/gemini-3.1-flash-tts-preview`, `Achird` |
 
-У первых четырех те же поля, что у моделей: `provider`, `model`, `provider_order`, `reasoning`. Картинки и голос всегда идут через OpenRouter.
+У первых четырех те же поля, что у моделей: `provider`, `model`, `provider_order`, `reasoning`. Голос всегда идет через OpenRouter.
+
+Картинки по умолчанию тоже рисуются через OpenRouter, но их можно отдать своему провайдеру с API картинок как у OpenAI, например чтобы платить своим ключом:
+
+```yaml
+providers:
+  openai_images:
+    type: openai-compatible
+    base_url: https://api.openai.com/v1
+    api_key_env: OPENAI_IMAGES_KEY
+service_models:
+  image:
+    { provider: openai_images, model: gpt-image-2.6-flare, quality: medium }
+```
+
+`quality` бывает `low`, `medium`, `high` или `auto` и работает только со своим провайдером. Одна картинка может считаться до двух минут, бот ждет до 120 секунд. Если свой провайдер ответил ошибкой, не уложился во время или у ключа кончились деньги, бот пишет об этом строку в лог и рисует встроенной моделью через OpenRouter, если его ключ задан.
 
 ## persona.md
 

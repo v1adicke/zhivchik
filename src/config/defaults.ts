@@ -1,5 +1,7 @@
 import type { BotConfig, ModelConfig } from "./types";
 
+export const DEFAULT_IMAGE_MODEL = "microsoft/mai-image-2.7-flash";
+
 export const DEFAULT_MODELS: ModelConfig[] = [
   {
     id: "gemini-3.1-flash-lite",
@@ -63,7 +65,7 @@ export function defaultConfig(): BotConfig {
         provider: "openrouter",
         model: "google/gemini-3.1-flash-lite",
       },
-      image: { model: "microsoft/mai-image-2.7-flash" },
+      image: { model: DEFAULT_IMAGE_MODEL },
       tts: { model: "google/gemini-3.1-flash-tts-preview", voice: "Achird" },
     },
     persona: "",
