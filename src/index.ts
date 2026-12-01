@@ -21,13 +21,14 @@ import { flushStickers } from "./stickers/library";
 
 initializeTelemetry();
 
-const token = process.env.TELEGRAM_API_KEY;
-if (!token) {
-  throw new Error("TELEGRAM_API_KEY is required");
-}
-
 const configDir = process.env.CONFIG_DIR ?? "config";
+const token = process.env.TELEGRAM_API_KEY ?? "";
 try {
+  if (!token) {
+    throw new ConfigError(
+      "TELEGRAM_API_KEY не задан, впиши в .env токен от @BotFather",
+    );
+  }
   await initConfig(configDir);
   parseAdminIds(process.env.ADMIN_IDS ?? "");
 } catch (error) {
