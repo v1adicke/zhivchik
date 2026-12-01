@@ -140,6 +140,132 @@ test("nothing but the digest when nothing matches", async () => {
   expect(block.today).toEqual([]);
 });
 
+const EVERYDAY = `привет всем кто сегодня просто надо спать думаю думаешь ахаха
+  пошли гулять работа дома вечером купить хлеб магазин погода холодно устал
+  кофе чай встреча опоздал автобус машина друг мама брат кино музыка песня
+  игра книга учеба экзамен пара препод ужин обед пицца суп утро ночь день
+  неделя выходные суббота праздник подарок телефон интернет фото видео смешно
+  весело нормально ладно давай согласен идет пойду иду знаю хочу могу будет
+  сказал говорит видел слышал забыл спокойной поспать что ты где`.split(/\s+/);
+const THINGS = `шаверма байкал гитара приставка аквариум бильярд квест караоке
+  палатка самокат шахматы покер боулинг сауна рыбалка шашлык пельмени
+  хоккей пейнтбол батут`.split(/\s+/);
+
+/** Тысячи эпизодов и пунктов лора из повседневных слов, как в живом чате. */
+function seedEverydayMemory(): {
+  rafting: number;
+  pumpkin: number;
+  gena: number;
+} {
+  let seed = 1;
+  const random = () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+  const pick = <T>(items: T[], count: number): T[] =>
+    Array.from(
+      { length: count },
+      () => items[Math.floor(random() * items.length)]!,
+    );
+  [
+    [7, "Аня"],
+    [8, "Боря"],
+    [9, "Вера"],
+    [11, "Гена"],
+  ].forEach(([fromId, from], index) =>
+    rememberMessage(
+      1,
+      msg({ id: index + 1, fromId: fromId as number, from: from as string }),
+    ),
+  );
+
+  const write = writeWithEpisodes(
+    Array.from({ length: 4000 }, (_, i) => ({
+      date: `2026-${String((i % 10) + 1).padStart(2, "0")}-${String((i % 28) + 1).padStart(2, "0")}`,
+      text: pick(EVERYDAY, 12).join(" "),
+      tags: pick(THINGS, 2),
+      participants: pick([7, 8, 9], 2),
+      quotes: [{ messageId: 1, text: pick(EVERYDAY, 6).join(" ") }],
+      firstMessageId: i * 10 + 1,
+      lastMessageId: i * 10 + 10,
+    })),
+  );
+  write.episodes.push(
+    {
+      ...write.episodes[0]!,
+      text: "сплавлялись на байдарках по реке",
+      tags: ["сплав", "байдарка"],
+      participants: [8],
+    },
+    {
+      ...write.episodes[0]!,
+      text: pick(EVERYDAY, 12).join(" "),
+      tags: pick(THINGS, 2),
+      participants: [11],
+    },
+  );
+  write.lore.add = Array.from({ length: 1000 }, () =>
+    loreItem({
+      text: pick(EVERYDAY, 10).join(" "),
+      triggers: pick(THINGS, 1),
+    }),
+  );
+  write.lore.add.push(
+    loreItem({ text: "Боря вечно выращивает тыквы", triggers: ["тыква"] }),
+  );
+  write.aliases = [{ personId: 11, alias: "фикус" }];
+  const { episodeIds, loreIds } = writeSleep(1, write, meta());
+  return {
+    rafting: episodeIds.at(-2)!,
+    gena: episodeIds.at(-1)!,
+    pumpkin: loreIds.at(-1)!,
+  };
+}
+
+test("a big everyday memory stays out of neutral messages", async () => {
+  const seeded = seedEverydayMemory();
+  const recent = [
+    "пошли гулять вечером",
+    "я на работе до вечера, потом домой",
+    "кто купит хлеб в магазине",
+  ];
+  for (const text of [
+    "привет всем",
+    "ахаха",
+    "а ты что думаешь?",
+    "кто сегодня идет?",
+    "надо просто поспать",
+    "ладно, давай",
+    "всем спокойной ночи, пойду спать",
+  ]) {
+    expect({ text, refs: await refs({ text, recent }) }).toEqual({
+      text,
+      refs: [],
+    });
+  }
+
+  expect(await refs({ text: "когда снова на сплав?", recent })).toEqual([
+    `episode:${seeded.rafting}`,
+  ]);
+  expect(await refs({ text: "у кого там тыквы?", recent })).toEqual([
+    `lore:${seeded.pumpkin}`,
+  ]);
+  expect(await refs({ text: "фикус, ты где?", recent })).toEqual([
+    `episode:${seeded.gena}`,
+  ]);
+}, 30_000);
+
+test("only the target and its reply parent open the gate", async () => {
+  const seeded = seedEverydayMemory();
+  const text = "а ты что думаешь?";
+  expect(await refs({ text, recent: ["погнали в субботу на сплав"] })).toEqual(
+    [],
+  );
+  expect(
+    await refs({ text, parent: "погнали в субботу на сплав", recent: [] }),
+  ).toEqual([`episode:${seeded.rafting}`]);
+}, 30_000);
+
 test("an episode passes on a tag hit and brings its quotes", async () => {
   const pelmeniId = seedPelmeni();
   const block = await recall({ text: "опять пельмени заказываем" });

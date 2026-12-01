@@ -28,6 +28,8 @@ export const RECALL_TUNING = {
   todayLimit: 3,
   rrfK: 60,
   minVectorScore: 0.5,
+  /** Сколько разных слов сообщения должно совпасть, если нет тега, триггера или имени. */
+  minSharedTerms: 2,
   blockCharBudget: 10_000,
 };
 
@@ -38,6 +40,30 @@ const LORE_IMPORTANCE = 3;
 const DAY_MS = 86_400_000;
 const EXPLICIT_RECALL =
   /помнишь|помните|в тот раз|когда мы|было же|напомни|вспомни/;
+
+/** Слова, которыми полон любой чат: по ним память не ищется. */
+const CHAT_WORDS = new Set(
+  searchTerms(`привет приветик здравствуйте здорово пока всем всех все весь
+    кто кого кому кем чего чем где куда откуда зачем сколько какой такой
+    который чей мой твой наш ваш свой себя сам этот эта эти тот
+    сегодня сейчас потом тогда теперь опять снова всегда никогда иногда
+    тоже также очень просто вообще кстати конечно наверное наверно типа
+    короче реально вроде может можно нужно надо нельзя хорошо плохо много
+    мало только даже ничего никто ладно давай давайте норм нормально окей
+    спасибо спс пожалуйста согласен понял поняла думаю думаешь думает
+    думать знаю знаешь знает хочу хочешь хочет могу можешь будет буду
+    будешь иду идет идешь пойду пошли сказал говорю говорит смотри слушай
+    спать сплю спит поспать спокойной доброе блин круто класс жесть
+    lol okay`),
+);
+const LAUGHTER = /^(?:[ах]+|[хе]+|[хи]+|ы+|лол|кек|ор|ржу)$/;
+
+/** Стеммы запроса без слов, которые ничего не говорят о теме. */
+function queryTerms(text: string): string[] {
+  return searchTerms(text).filter(
+    (term) => !CHAT_WORDS.has(term) && !LAUGHTER.test(term),
+  );
+}
 
 export type MemoryItem = {
   ref: string;
@@ -65,6 +91,9 @@ export type RecallInput = {
   speakerId?: number;
   addresseeId?: number;
   text: string;
+  /** Сообщение, на которое отвечает target: оно задает тему наравне с ним. */
+  parent?: string;
+  /** Последние реплики разговора влияют только на порядок, а не на то, пройдет ли запись. */
   recent: string[];
   transcriptIds: Set<number>;
   now: Date;
@@ -87,7 +116,6 @@ type Entry = {
 type Candidate = {
   entry: Entry;
   rrf: number;
-  fts: boolean;
   vectorScore: number;
 };
 
@@ -161,11 +189,23 @@ function hasPhrase(stems: Set<string>, phrase: string): boolean {
   return parts.length > 0 && parts.every((part) => stems.has(part));
 }
 
+/** Те же поля, что в FTS: у эпизода теги, люди, цитаты и рассказ, у лора триггеры и текст. */
+function entryStems(chatId: string, entry: Entry): Set<string> {
+  const fields = [entry.text, entry.triggers.join(" ")];
+  if (entry.episode) {
+    fields.push(
+      entry.episode.quotes.map((quote) => quote.text).join(" "),
+      entry.people.map((id) => personName(chatId, id)).join(" "),
+    );
+  }
+  return new Set(indexTerms(fields.join(" ")).split(" "));
+}
+
 /** Одинаковые оценки делят место, иначе при равенстве решал бы порядок выдачи. */
 function addRanked(
   candidates: Map<string, Candidate>,
   hits: Hit[],
-  mark: (candidate: Candidate, score: number) => void,
+  mark?: (candidate: Candidate, score: number) => void,
 ): void {
   let place = 0;
   hits.forEach((hit, index) => {
@@ -175,11 +215,10 @@ function addRanked(
     const candidate = candidates.get(hit.entry.ref) ?? {
       entry: hit.entry,
       rrf: 0,
-      fts: false,
       vectorScore: 0,
     };
     candidate.rrf += 1 / (RECALL_TUNING.rrfK + place);
-    mark(candidate, hit.score);
+    mark?.(candidate, hit.score);
     candidates.set(hit.entry.ref, candidate);
   });
 }
@@ -292,9 +331,12 @@ export async function recallMemory(
 
   const vectorQuery =
     channels.vector && hasVectors(key)
-      ? embedQuery([input.text, ...input.recent].join("\n"), {
-          embed: opts.embed,
-        })
+      ? embedQuery(
+          [input.text, input.parent ?? "", ...input.recent]
+            .filter(Boolean)
+            .join("\n"),
+          { embed: opts.embed },
+        )
       : Promise.resolve(undefined);
 
   const normalized = normalizeText(input.text);
@@ -309,16 +351,23 @@ export async function recallMemory(
     fromDay && toDay && !(fromDay === today && toDay === today)
       ? { fromDay, toDay }
       : undefined;
-  const terms = searchTerms(
-    [
-      dates ? normalized.replace(dates.phrase, " ") : normalized,
-      ...input.recent,
-      ...named.flatMap((id) => personAliases(key, id)),
-    ].join(" "),
+  const targetText = [
+    dates ? normalized.replace(dates.phrase, " ") : normalized,
+    input.parent ?? "",
+  ].join(" ");
+  const targetTerms = queryTerms(targetText);
+  const lexicalTerms = [
+    ...new Set([
+      ...targetTerms,
+      ...searchTerms(named.flatMap((id) => personAliases(key, id)).join(" ")),
+    ]),
+  ];
+  const contextTerms = queryTerms(input.recent.join(" ")).filter(
+    (term) => !lexicalTerms.includes(term),
   );
 
   const candidates = new Map<string, Candidate>();
-  if (channels.fts && terms.length) {
+  const searchFts = (terms: string[]) => {
     const episodes = searchEpisodes(key, terms, {
       ...days,
       limit: CANDIDATES,
@@ -330,9 +379,14 @@ export async function recallMemory(
       .map(({ item, rank }) => ({ entry: fromLore(item), score: rank }))
       .filter((hit) => inRange(hit.entry, days));
     for (const hits of [episodes, lore]) {
-      addRanked(candidates, hits, (candidate) => {
-        candidate.fts = true;
-      });
+      addRanked(candidates, hits);
+    }
+  };
+  if (channels.fts && lexicalTerms.length) {
+    searchFts(lexicalTerms);
+    // разговор вокруг поднимает то, что уже нашлось по самому сообщению
+    if (contextTerms.length) {
+      searchFts([...lexicalTerms, ...contextTerms]);
     }
   }
 
@@ -347,9 +401,11 @@ export async function recallMemory(
     });
   }
 
-  const textStems = new Set(indexTerms(input.text).split(" "));
-  const reasonFor = ({ entry, fts, vectorScore }: Candidate) => {
-    const trigger = entry.triggers.find((t) => hasPhrase(textStems, t));
+  const targetStems = new Set(
+    indexTerms(`${input.text} ${input.parent ?? ""}`).split(" "),
+  );
+  const reasonFor = ({ entry, vectorScore }: Candidate) => {
+    const trigger = entry.triggers.find((t) => hasPhrase(targetStems, t));
     if (trigger) {
       return `слово «${trigger}»`;
     }
@@ -357,10 +413,15 @@ export async function recallMemory(
     if (person !== undefined) {
       return `упомянут ${personName(key, person)}`;
     }
-    if (fts) {
+    const stems = entryStems(key, entry);
+    const shared = targetTerms.filter((term) => stems.has(term)).length;
+    if (shared >= RECALL_TUNING.minSharedTerms) {
       return "похожие слова в разговоре";
     }
-    if (explicit && vectorScore >= RECALL_TUNING.minVectorScore) {
+    if (
+      explicit &&
+      (shared > 0 || vectorScore >= RECALL_TUNING.minVectorScore)
+    ) {
       return "просьба вспомнить";
     }
     return undefined;
@@ -404,7 +465,12 @@ export async function recallMemory(
     reason,
     quotes:
       entry.episode && entry.episode === best
-        ? episodeQuotes(key, best, terms, input.transcriptIds)
+        ? episodeQuotes(
+            key,
+            best,
+            [...lexicalTerms, ...contextTerms],
+            input.transcriptIds,
+          )
         : [],
     triggers: entry.triggers,
   }));
@@ -418,8 +484,8 @@ export async function recallMemory(
     digest: getDigest(key),
     cards: cardsFor(key, input, named, hidden),
     items,
-    today: terms.length
-      ? searchArchive(key, terms, {
+    today: lexicalTerms.length
+      ? searchArchive(key, lexicalTerms, {
           afterId: sleptUntil,
           exclude: input.transcriptIds,
           limit: RECALL_TUNING.todayLimit,
