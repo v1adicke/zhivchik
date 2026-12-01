@@ -137,6 +137,10 @@ test("a second connection writes while the first holds a transaction", async () 
   expect(getMemoryDb().query("PRAGMA journal_mode").get()).toEqual({
     journal_mode: "wal",
   });
+  // столько бот ждет последнюю транзакцию импорта на медленном сервере
+  expect(getMemoryDb().query("PRAGMA busy_timeout").get()).toEqual({
+    timeout: 30_000,
+  });
 
   const holder = Bun.spawn(
     [
