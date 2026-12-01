@@ -253,7 +253,7 @@ async function loadResults(
       firstMessageId: range.first,
       lastMessageId: range.last,
       importance: MONTH_IMPORTANCE,
-      sensitive: false,
+      sensitive: summary.sensitive,
     });
   }
 

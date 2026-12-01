@@ -514,7 +514,7 @@ function monthSummary(
         ...fresh.map((episode) => episode.lastMessageId),
       ),
       importance: MONTH_IMPORTANCE,
-      sensitive: false,
+      sensitive: summary.sensitive,
     },
   ];
 }

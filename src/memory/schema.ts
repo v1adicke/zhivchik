@@ -57,6 +57,7 @@ export const monthSummarySchema = z.object({
   month: z.string().describe("YYYY-MM"),
   text: z.string(),
   tags: z.array(z.string()),
+  sensitive: z.boolean().describe("true, если без чувствительного итога нет"),
 });
 
 export const forgottenSchema = z.object({
