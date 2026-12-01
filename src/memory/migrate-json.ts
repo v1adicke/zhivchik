@@ -4,72 +4,106 @@ import { getMemoryDb } from "./db";
 import { rememberChatMeta, rememberMessage } from "./archive";
 import { addNote } from "./notes";
 
-type OldFact = { text?: string };
+type OldFact = { text?: unknown } | null;
+/** Файл писали руками и старые версии, поэтому полям не верим. */
 type OldChat = {
   title?: string;
   type?: string;
-  facts?: OldFact[];
-  messages?: SavedMessage[];
-  contextResetMessageId?: number;
+  facts?: unknown;
+  messages?: unknown;
+  contextResetMessageId?: unknown;
 };
 
 /** Старый формат: chats[chatId] был просто массивом фактов. */
 function normalizeChat(value: unknown): OldChat {
   if (Array.isArray(value)) {
-    return { facts: value as OldFact[] };
+    return { facts: value };
   }
   return value != null && typeof value === "object" ? (value as OldChat) : {};
 }
 
+function describe(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /**
  * Переносит старый JSON-файл памяти в базу и переименовывает его в .bak.
- * Если файла нет, ничего не делает.
+ * Если файла нет, ничего не делает. Битый файл остается как есть, битые
+ * сообщения и факты пропускаются: из-за них бот не должен падать при старте.
  */
 export function migrateJsonMemory(
   jsonPath = process.env.CHAT_MEMORY_FILE ?? "data/chat-memory.json",
 ): { chats: number; messages: number; notes: number } | undefined {
-  let raw: string;
+  let parsed: unknown;
   try {
-    raw = readFileSync(jsonPath, "utf8");
+    parsed = JSON.parse(readFileSync(jsonPath, "utf8"));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return undefined;
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      console.error(
+        `[memory] ${jsonPath} не прочитать, оставляю как есть: ${describe(error)}`,
+      );
     }
-    throw error;
+    return undefined;
+  }
+  const chats = (parsed as { chats?: unknown } | null)?.chats ?? {};
+  if (typeof chats !== "object" || chats === null) {
+    console.error(`[memory] ${jsonPath}: chats не объект, оставляю как есть`);
+    return undefined;
   }
 
-  const parsed = JSON.parse(raw) as { chats?: Record<string, unknown> };
   const counts = { chats: 0, messages: 0, notes: 0 };
+  const skipped = { messages: 0, facts: 0 };
   const db = getMemoryDb();
 
   db.transaction(() => {
-    for (const [chatId, value] of Object.entries(parsed.chats ?? {})) {
+    for (const [chatId, value] of Object.entries(chats)) {
       const chat = normalizeChat(value);
       counts.chats++;
       rememberChatMeta({ chatId, title: chat.title, type: chat.type });
 
-      for (const message of chat.messages ?? []) {
-        if (rememberMessage(chatId, message)) {
-          counts.messages++;
+      const messages = chat.messages ?? [];
+      if (!Array.isArray(messages)) {
+        skipped.messages++;
+      }
+      for (const message of Array.isArray(messages) ? messages : []) {
+        try {
+          const saved = message as SavedMessage;
+          if (db.transaction(() => rememberMessage(chatId, saved))()) {
+            counts.messages++;
+          }
+        } catch {
+          skipped.messages++;
         }
       }
 
-      if (chat.contextResetMessageId != null) {
+      if (typeof chat.contextResetMessageId === "number") {
         db.run("UPDATE chats SET reset_message_id = ? WHERE chat_id = ?", [
           chat.contextResetMessageId,
           chatId,
         ]);
       }
 
-      for (const fact of chat.facts ?? []) {
-        if (fact.text?.trim()) {
-          addNote({ chatId, kind: "remember", text: fact.text });
+      const facts = chat.facts ?? [];
+      if (!Array.isArray(facts)) {
+        skipped.facts++;
+      }
+      for (const fact of Array.isArray(facts) ? facts : []) {
+        const text = (fact as OldFact)?.text;
+        if (typeof text !== "string") {
+          skipped.facts++;
+        } else if (text.trim()) {
+          addNote({ chatId, kind: "remember", text });
           counts.notes++;
         }
       }
     }
   })();
 
+  if (skipped.messages || skipped.facts) {
+    console.warn(
+      `[memory] ${jsonPath}: пропущено битых сообщений ${skipped.messages}, фактов ${skipped.facts}`,
+    );
+  }
   renameSync(jsonPath, `${jsonPath}.bak`);
   return counts;
 }

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -129,6 +129,57 @@ test("json memory moves into the database once", async () => {
   expect(getRecentMessages(1, 10)).toEqual([]);
   expect(await Bun.file(`${jsonPath}.bak`).exists()).toBe(true);
   expect(migrateJsonMemory(jsonPath)).toBeUndefined();
+});
+
+test("broken json memory is logged and left alone", async () => {
+  const jsonPath = join(tmp, "chat-memory.json");
+  await writeFile(jsonPath, "{ chats: оборвалось");
+  const errors = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect(migrateJsonMemory(jsonPath)).toBeUndefined();
+    expect(errors.mock.calls.flat().join(" ")).toContain(jsonPath);
+  } finally {
+    errors.mockRestore();
+  }
+  expect(await Bun.file(jsonPath).text()).toBe("{ chats: оборвалось");
+  expect(await Bun.file(`${jsonPath}.bak`).exists()).toBe(false);
+});
+
+test("invalid messages and facts are skipped and counted", async () => {
+  const jsonPath = join(tmp, "chat-memory.json");
+  await writeFile(
+    jsonPath,
+    JSON.stringify({
+      chats: {
+        "1": {
+          facts: [{ text: 5 }, null, { text: "любят пиццу" }],
+          messages: [
+            msg({ id: 1 }),
+            { id: "x" },
+            { id: 2, text: "без даты" },
+            null,
+          ],
+        },
+        "2": { messages: "не массив", facts: { text: "не массив" } },
+      },
+    }),
+  );
+  const warnings = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    expect(migrateJsonMemory(jsonPath)).toEqual({
+      chats: 2,
+      messages: 1,
+      notes: 1,
+    });
+    expect(warnings.mock.calls.flat().join(" ")).toContain(
+      "пропущено битых сообщений 4, фактов 3",
+    );
+  } finally {
+    warnings.mockRestore();
+  }
+  expect(getArchivedMessage(1, 1)).toBeDefined();
+  expect(pendingNotes(1).map((note) => note.text)).toEqual(["любят пиццу"]);
+  expect(await Bun.file(`${jsonPath}.bak`).exists()).toBe(true);
 });
 
 test("a second connection writes while the first holds a transaction", async () => {
