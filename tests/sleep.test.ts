@@ -1,9 +1,11 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { getConfig, setConfig } from "../src/config";
 import {
+  SLEEP_NIGHT_LIMITS,
   activeCard,
   addNote,
+  clearMemory,
   closeMemoryDb,
   countDerived,
   formatSleepTranscript,
@@ -33,6 +35,7 @@ import {
   mockThrows,
   msg,
   promptText,
+  sampleWrite,
   seedChat,
   writeWithEpisodes,
 } from "./memory-helpers";
@@ -335,6 +338,52 @@ test("a huge backlog is split into several sleeps", async () => {
     .query("SELECT COUNT(*) AS n FROM digests WHERE chat_id = '1'")
     .get() as { n: number };
   expect(digests.n).toBe(1);
+});
+
+test("a night stops at its cap and the rest waits for the next night", async () => {
+  seedChat(1, 9000, { textLength: 60 });
+  const limits = { ...SLEEP_NIGHT_LIMITS };
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    SLEEP_NIGHT_LIMITS.inputTokens = 1500;
+    const capped = await sleepChat("1", {
+      model: mockSleepEach(validResult()),
+      embed: fakeEmbed,
+    });
+    expect(capped).toMatchObject({ status: "done", sleeps: 2 });
+    const pointer = lastSleptMessageId(1)!;
+    expect(pointer).toBeLessThan(9000);
+    expect(warn.mock.calls.flat().join("\n")).toContain(
+      `еще ${9000 - pointer} сообщений подождут следующей ночи`,
+    );
+
+    Object.assign(SLEEP_NIGHT_LIMITS, limits, { parts: 1 });
+    const next = await sleepChat("1", {
+      model: mockSleepEach(validResult()),
+      embed: fakeEmbed,
+    });
+    expect(next.sleeps).toBe(1);
+    expect(lastSleptMessageId(1)).toBeGreaterThan(pointer);
+  } finally {
+    Object.assign(SLEEP_NIGHT_LIMITS, limits);
+    warn.mockRestore();
+  }
+});
+
+test("a sleep after clearing memory does not reread the slept archive", async () => {
+  seedChat(1, 40);
+  writeSleep(1, sampleWrite(), meta({ fromMessageId: 1, toMessageId: 35 }));
+  clearMemory(1);
+  expect(countDerived(1).episodes).toBe(0);
+  expect(lastSleptMessageId(1)).toBe(35);
+  const model = mockSleep(emptySleepResult());
+  const outcome = await sleepChat("1", {
+    model,
+    embed: fakeEmbed,
+    force: true,
+  });
+  expect(outcome).toMatchObject({ status: "done", messages: 5 });
+  expect(promptText(model)).not.toContain("#35 [");
 });
 
 test("anthropic requests use native structured output", async () => {

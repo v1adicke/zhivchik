@@ -15,6 +15,7 @@ import { getConfig } from "../config";
 import type { SavedMessage } from "../session";
 import { searchTerms } from "../text-search";
 import {
+  countMessagesAfter,
   getArchivedMessage,
   getAuthorMessages,
   getMessagesAfter,
@@ -67,6 +68,8 @@ import { defaultEmbed, embedItems, type EmbedFn } from "./vectors";
 export const SLEEP_CHUNK_CHARS = 300_000;
 export const SLEEP_TOOL_STEPS = 6;
 export const SLEEP_MAX_OUTPUT_TOKENS = 32_000;
+/** Потолок одного чата за ночь: большой хвост дочитывается в следующие ночи. */
+export const SLEEP_NIGHT_LIMITS = { parts: 6, inputTokens: 1_500_000 };
 
 // больше сообщений за раз не читаем, даже если с прошлого сна прошли годы
 const SLEEP_WINDOW = 20_000;
@@ -743,6 +746,20 @@ export async function sleepChat(
       outcome.outputTokens += usage.outputTokens;
       cursor = part.at(-1)!.id;
       if (lastPart) {
+        break;
+      }
+      if (
+        outcome.sleeps >= SLEEP_NIGHT_LIMITS.parts ||
+        outcome.inputTokens >= SLEEP_NIGHT_LIMITS.inputTokens
+      ) {
+        const left = countMessagesAfter(
+          chatId,
+          cursor,
+          Number.MAX_SAFE_INTEGER,
+        );
+        console.warn(
+          `[memory] сон чата ${chatId}: потолок ночи, еще ${left} сообщений подождут следующей ночи`,
+        );
         break;
       }
     }

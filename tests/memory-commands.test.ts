@@ -31,7 +31,9 @@ const {
   getDigest,
   getMemoryDb,
   lastSleep,
+  lastSleptMessageId,
   setSleepDeps,
+  tokensSince,
   writeSleep,
 } = await import("../src/memory");
 const { emptySleepResult, emptyWrite, meta, mockSleep, sampleWrite, seedChat } =
@@ -106,7 +108,9 @@ beforeAll(async () => {
 
 beforeEach(() => {
   clearDerived(CHAT);
-  getMemoryDb().run("DELETE FROM messages");
+  for (const table of ["messages", "sleeps", "forgets", "notes"]) {
+    getMemoryDb().run(`DELETE FROM ${table}`);
+  }
   setSleepDeps({});
   replies.length = 0;
 });
@@ -143,7 +147,7 @@ test("clearmemory wipes the derived memory", async () => {
   expect(countDerived(CHAT).episodes).toBe(0);
 });
 
-test("clearmemory also clears notes, mentions and forgets", async () => {
+test("clearmemory clears notes and mentions, but keeps forgets and the pointer", async () => {
   seedMemory();
   const db = getMemoryDb();
   addNote({ chatId: CHAT, kind: "remember", text: "помни про пельмени" });
@@ -172,7 +176,28 @@ test("clearmemory also clears notes, mentions and forgets", async () => {
     ).n;
   expect(count("notes")).toBe(0);
   expect(count("mentions")).toBe(0);
-  expect(count("forgets")).toBe(0);
+  expect(count("forgets")).toBe(1);
+  expect(lastSleptMessageId(CHAT)).toBe(6);
+  expect(tokensSince(CHAT, new Date(0))).toBe(300);
+
+  await say("/undosleep");
+  expect(lastReply()).toBe("после /clearmemory откатывать нечего");
+  expect(lastSleptMessageId(CHAT)).toBe(6);
+});
+
+test("undosleep does not undo an import", async () => {
+  seedChat(CHAT, 5);
+  writeSleep(
+    CHAT,
+    sampleWrite(),
+    meta({ kind: "import", fromMessageId: 1, toMessageId: 5 }),
+  );
+  await say("/undosleep");
+  expect(lastReply()).toBe(
+    "импорт истории не откатывается, иначе ночью пришлось бы перечитать весь архив",
+  );
+  expect(lastSleep(CHAT)).toMatchObject({ kind: "import", toMessageId: 5 });
+  expect(countDerived(CHAT).episodes).toBe(1);
 });
 
 test("an admin can see a card by nickname", async () => {

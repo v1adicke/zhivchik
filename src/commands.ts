@@ -4,8 +4,7 @@ import { isAdmin } from "./admin";
 import { getConfig } from "./config";
 import {
   activeCard,
-  clearDerived,
-  clearNotes,
+  clearMemory,
   countDerived,
   countMessages,
   getDigest,
@@ -69,8 +68,7 @@ botCommands.command("clearmemory", "Стереть память чата", async
     await ctx.reply("только для админов");
     return;
   }
-  clearDerived(ctx.chat.id);
-  clearNotes(ctx.chat.id);
+  clearMemory(ctx.chat.id);
   await ctx.reply("память чата стерта, архив на месте");
 });
 
@@ -105,9 +103,11 @@ botCommands.command("memory", "Что я помню про этот чат", asy
     getDigest(chatId) ?? "пока пусто",
     "",
     `людей ${counts.people}, эпизодов ${counts.episodes}, лора ${counts.lore}, сообщений в архиве ${countMessages(chatId)}`,
-    sleep
-      ? `последний сон: ${localTime(sleep.finishedAt)}, ${sleep.inputTokens}/${sleep.outputTokens} токенов`
-      : "последний сон: еще не было",
+    !sleep
+      ? "последний сон: еще не было"
+      : sleep.kind === "clear"
+        ? `память стерта: ${localTime(sleep.finishedAt)}`
+        : `последний сон: ${localTime(sleep.finishedAt)}, ${sleep.inputTokens}/${sleep.outputTokens} токенов`,
     `за месяц: ${tokensSince(chatId, new Date(Date.now() - MONTH_MS))} токенов`,
   ];
   await replyInChunks(ctx, lines.join("\n"));
@@ -135,14 +135,20 @@ botCommands.command(
   },
 );
 
+const UNDO_REPLIES: Record<ReturnType<typeof undoLastSleep>, string> = {
+  undone: "последний сон откатил",
+  nothing: "откатывать нечего",
+  import:
+    "импорт истории не откатывается, иначе ночью пришлось бы перечитать весь архив",
+  cleared: "после /clearmemory откатывать нечего",
+};
+
 botCommands.command("undosleep", "Откатить последний сон", async (ctx) => {
   if (!isAdmin(ctx.from)) {
     await ctx.reply("только для админов");
     return;
   }
-  await ctx.reply(
-    undoLastSleep(ctx.chat.id) ? "последний сон откатил" : "откатывать нечего",
-  );
+  await ctx.reply(UNDO_REPLIES[undoLastSleep(ctx.chat.id)]);
 });
 
 const STICKER_STATUS_LABEL: Record<string, string> = {

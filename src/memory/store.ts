@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { indexTerms, searchTerms } from "../text-search";
 import { getMemoryDb } from "./db";
-import { pendingNotes } from "./notes";
+import { clearNotes, pendingNotes } from "./notes";
 import { addAlias, personName } from "./people";
 import { invalidateVectorCache } from "./vector-cache";
 import type {
@@ -474,16 +474,26 @@ export function tokensSince(chatId: number | string, since: Date): number {
   return row.n;
 }
 
+export type UndoResult = "undone" | "nothing" | "import" | "cleared";
+
 /**
  * Откатывает последний сон: удаляет созданное им и открывает закрытое,
- * кроме забытого. Забытое остаётся забытым, даже если сон отменён.
+ * кроме забытого. Забытое остаётся забытым, даже если сон отменён. Импорт
+ * и /clearmemory не откатываются: без их указателя следующая ночь заново
+ * читала бы весь архив.
  */
-export function undoLastSleep(chatId: number | string): boolean {
+export function undoLastSleep(chatId: number | string): UndoResult {
   const db = getMemoryDb();
   const key = chatKey(chatId);
   const sleep = lastSleep(key);
   if (!sleep) {
-    return false;
+    return "nothing";
+  }
+  if (sleep.kind === "import") {
+    return "import";
+  }
+  if (sleep.kind === "clear") {
+    return "cleared";
   }
 
   db.transaction(() => {
@@ -531,14 +541,15 @@ export function undoLastSleep(chatId: number | string): boolean {
     db.run("DELETE FROM sleeps WHERE id = ?", [id]);
   })();
   invalidateVectorCache(key);
-  return true;
+  return "undone";
 }
 
-/** Стирает всё производное от архива; сам архив и заметки остаются. */
-export function clearDerived(
-  chatId: number | string,
-  opts?: { keepForgets?: boolean },
-): void {
+/**
+ * Стирает всё производное от архива. Остаются сам архив, заметки, список
+ * забытого и сны: по снам видно, докуда архив уже прочитан и сколько
+ * потрачено токенов.
+ */
+export function clearDerived(chatId: number | string): void {
   const db = getMemoryDb();
   const key = chatKey(chatId);
   db.transaction(() => {
@@ -556,17 +567,47 @@ export function clearDerived(
       "lore",
       "digests",
       "mentions",
-      "sleeps",
+      "vectors",
     ]) {
       db.run(`DELETE FROM ${table} WHERE chat_id = ?`, [key]);
     }
-    db.run("DELETE FROM vectors WHERE chat_id = ?", [key]);
     db.run("DELETE FROM aliases WHERE chat_id = ? AND origin = 'sleep'", [key]);
-    if (!opts?.keepForgets) {
-      db.run("DELETE FROM forgets WHERE chat_id = ?", [key]);
-    }
   })();
   invalidateVectorCache(key);
+}
+
+/**
+ * /clearmemory: стирает производную память и заметки. Сон-отметка держит
+ * указатель на месте, чтобы следующая ночь не читала заново весь архив.
+ */
+export function clearMemory(chatId: number | string): void {
+  const key = chatKey(chatId);
+  getMemoryDb().transaction(() => {
+    const pointer = lastSleptMessageId(key);
+    clearDerived(key);
+    clearNotes(key);
+    if (pointer !== undefined) {
+      writeSleep(
+        key,
+        {
+          episodes: [],
+          cardLines: { add: [], close: [] },
+          lore: { add: [], close: [] },
+          aliases: [],
+          notesDone: [],
+          forgotten: [],
+        },
+        {
+          kind: "clear",
+          fromMessageId: pointer,
+          toMessageId: pointer,
+          inputTokens: 0,
+          outputTokens: 0,
+          date: new Date().toISOString().slice(0, 10),
+        },
+      );
+    }
+  })();
 }
 
 export function activeCard(

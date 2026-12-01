@@ -467,7 +467,7 @@ test("undo does not bring forgotten things back", async () => {
     forgetting(note.id, { loreIds: [aboutSeven], episodeIds }),
     () => true,
   );
-  expect(undoLastSleep(1)).toBe(true);
+  expect(undoLastSleep(1)).toBe("undone");
   expect(getLoreItem(aboutSeven)!.until).toBeDefined();
   expect(isForgotten(episodeIds[0]!)).toBe(true);
   const found = searchArchive(1, searchTerms("вписка"), { limit: 5 }).map(
