@@ -1,0 +1,193 @@
+import { beforeAll, beforeEach, expect, test } from "bun:test";
+import { join } from "node:path";
+import type { Update } from "grammy/types";
+import type { MyContext } from "../src/types";
+import { restoreEnvAfterAll, writeConfigDir } from "./helpers";
+
+restoreEnvAfterAll([
+  "ACCESS_FILE",
+  "ADMIN_IDS",
+  "MEMORY_DB_FILE",
+  "SESSIONS_FILE",
+]);
+
+const dir = await writeConfigDir({
+  "bot.yaml": "name: Саша\n",
+  "persona.md": "ЛОР",
+});
+process.env.MEMORY_DB_FILE = join(dir, "memory.db");
+process.env.SESSIONS_FILE = join(dir, "sessions.json");
+process.env.ACCESS_FILE = join(dir, "access.json");
+process.env.ADMIN_IDS = "5";
+
+const { Bot } = await import("grammy");
+const { setupBot } = await import("../src/bot");
+const { initConfig } = await import("../src/config");
+const { addAlias } = await import("../src/memory/people");
+const {
+  clearDerived,
+  countDerived,
+  getDigest,
+  getMemoryDb,
+  lastSleep,
+  setSleepDeps,
+  writeSleep,
+} = await import("../src/memory");
+const { emptySleepResult, meta, mockSleep, sampleWrite, seedChat } =
+  await import("./memory-helpers");
+
+const CHAT = 5;
+const replies: string[] = [];
+const bot = new Bot<MyContext>("123:abc", {
+  botInfo: {
+    id: 999,
+    is_bot: true,
+    first_name: "Саша",
+    username: "sasha_bot",
+    can_join_groups: true,
+    can_read_all_group_messages: true,
+    supports_inline_queries: false,
+    can_connect_to_business: false,
+    has_main_web_app: false,
+  },
+});
+
+const admin = { id: 5, is_bot: false, first_name: "Админ" };
+const stranger = { id: 6, is_bot: false, first_name: "Чужой" };
+const chat = { id: CHAT, type: "private" as const, first_name: "Админ" };
+let updateId = 1;
+
+const sayAs = (from: typeof admin, text: string) =>
+  bot.handleUpdate({
+    update_id: updateId++,
+    message: {
+      message_id: updateId,
+      date: 1,
+      chat,
+      from,
+      text,
+      entities: [
+        {
+          type: "bot_command",
+          offset: 0,
+          length: text.split(" ")[0]!.length,
+        },
+      ],
+    },
+  } as Update);
+const say = (text: string) => sayAs(admin, text);
+const lastReply = () => replies.at(-1) ?? "";
+
+function seedMemory(): void {
+  seedChat(CHAT, 5);
+  writeSleep(CHAT, sampleWrite(), meta({ fromMessageId: 1, toMessageId: 5 }));
+  addAlias(String(CHAT), 7, "Аня", { kind: "name", origin: "telegram" });
+  addAlias(String(CHAT), 7, "фикус", { kind: "nick", origin: "sleep" });
+}
+
+beforeAll(async () => {
+  await initConfig(dir, join(dir, "settings.json"));
+  bot.api.config.use(async (_prev, method, payload) => {
+    if (method === "sendMessage") {
+      replies.push((payload as { text: string }).text);
+    }
+    return {
+      ok: true,
+      result:
+        method === "sendMessage"
+          ? { message_id: 100, date: 0, chat, text: "" }
+          : true,
+    } as never;
+  });
+  setupBot(bot);
+  await say("/allow 6");
+});
+
+beforeEach(() => {
+  clearDerived(CHAT);
+  getMemoryDb().run("DELETE FROM messages");
+  setSleepDeps({});
+  replies.length = 0;
+});
+
+test("memory shows the digest and the counts", async () => {
+  seedMemory();
+  await say("/memory");
+  expect(lastReply()).toContain("выжимка");
+  expect(lastReply()).toMatch(
+    /людей 1, эпизодов 1, лора 0, сообщений в архиве \d+/,
+  );
+  expect(lastReply()).toContain("последний сон: ");
+  expect(lastReply()).toContain("100/50 токенов");
+  expect(lastReply()).toContain("за месяц: 150 токенов");
+});
+
+test("memory of an empty chat says so", async () => {
+  await say("/memory");
+  expect(lastReply()).toContain("пока пусто");
+  expect(lastReply()).toContain("последний сон: еще не было");
+});
+
+test("clearmemory is for admins only", async () => {
+  seedMemory();
+  await sayAs(stranger, "/clearmemory");
+  expect(lastReply()).toBe("только для админов");
+  expect(countDerived(CHAT).episodes).toBeGreaterThan(0);
+});
+
+test("clearmemory wipes the derived memory", async () => {
+  seedMemory();
+  await say("/clearmemory");
+  expect(lastReply()).toBe("память чата стерта, архив на месте");
+  expect(countDerived(CHAT).episodes).toBe(0);
+});
+
+test("an admin can see a card by nickname", async () => {
+  seedMemory();
+  await say("/memory фикус");
+  expect(lastReply()).toContain("учится на третьем курсе");
+});
+
+test("a stranger cannot see cards", async () => {
+  seedMemory();
+  await sayAs(stranger, "/memory фикус");
+  expect(lastReply()).toBe("карточки смотрят только админы");
+});
+
+test("an unknown person has no card", async () => {
+  seedMemory();
+  await say("/memory незнакомец");
+  expect(lastReply()).toBe("такого человека не знаю");
+});
+
+test("sleep and undosleep", async () => {
+  seedChat(CHAT, 5);
+  setSleepDeps({ model: mockSleep(emptySleepResult()) });
+  await say("/sleep");
+  expect(lastReply()).toMatch(/^поспал: \d+ сообщений, 1000\/200 токенов$/);
+  expect(getDigest(CHAT)).toBe("выжимка");
+  await say("/undosleep");
+  expect(lastReply()).toBe("последний сон откатил");
+  expect(lastSleep(CHAT)).toBeUndefined();
+  await say("/undosleep");
+  expect(lastReply()).toBe("откатывать нечего");
+});
+
+test("sleep and undosleep are for admins only", async () => {
+  seedChat(CHAT, 5);
+  setSleepDeps({ model: mockSleep(emptySleepResult()) });
+  await sayAs(stranger, "/sleep");
+  expect(lastReply()).toBe("только для админов");
+  expect(lastSleep(CHAT)).toBeUndefined();
+  seedMemory();
+  await sayAs(stranger, "/undosleep");
+  expect(lastReply()).toBe("только для админов");
+  expect(lastSleep(CHAT)).toBeDefined();
+});
+
+test("a failed sleep points at the log", async () => {
+  seedChat(CHAT, 5);
+  setSleepDeps({ model: mockSleep("не json") });
+  await say("/sleep");
+  expect(lastReply()).toBe("сон не удался, подробности в логе");
+});

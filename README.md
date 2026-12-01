@@ -37,7 +37,8 @@
 - `/myid` ваш числовой id
 - `/allow`, `/deny`, `/whitelist` кто может пользоваться ботом: `/allow 123456789` или реплаем на сообщение
 - `/autoreply on` и `/autoreply off` незваные стикеры в группе
-- `/memory`, `/clear`, `/clearmemory` память чата
+- `/memory`, `/clear` память чата, `/memory ник` карточка человека, только админам
+- `/clearmemory`, `/sleep`, `/undosleep` стереть память, заснуть сейчас, откатить сон, только админам
 - `/check`, `/recapture`, `/capturesticker` стикеры, реплаем на стикер
 
 ## Группы

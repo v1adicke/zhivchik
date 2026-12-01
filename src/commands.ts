@@ -1,12 +1,21 @@
 import { CommandGroup } from "@grammyjs/commands";
 import type { CommandContext } from "grammy";
+import { isAdmin } from "./admin";
 import { getConfig } from "./config";
 import {
-  clearPendingNotes,
+  activeCard,
+  clearDerived,
+  countDerived,
   countMessages,
-  pendingNotes,
+  getDigest,
+  lastSleep,
+  personName,
   rememberMessage,
   resetChatContext,
+  resolvePeople,
+  sleepChat,
+  tokensSince,
+  undoLastSleep,
 } from "./memory";
 import { getSessionModelId, toSavedMessage } from "./session";
 import { recaptureStickerDescription } from "./stickers/ingest";
@@ -45,26 +54,93 @@ botCommands.command("clear", "Сбросить контекст", async (ctx) =>
   await ctx.reply(`контекст сброшен, ${hidden} сообщений ушло в архив)`);
 });
 
-botCommands.command("clearmemory", "Сбросить воспоминания", async (ctx) => {
-  clearPendingNotes(ctx.chat.id);
-  await ctx.reply("воспоминания сброшены)");
+const MONTH_MS = 30 * 86_400_000;
+
+function localTime(iso: string): string {
+  const shifted = new Date(
+    new Date(iso).getTime() + getConfig().timezoneOffsetHours * 3_600_000,
+  );
+  return shifted.toISOString().slice(0, 16).replace("T", " ");
+}
+
+botCommands.command("clearmemory", "Стереть память чата", async (ctx) => {
+  if (!isAdmin(ctx.from)) {
+    await ctx.reply("только для админов");
+    return;
+  }
+  clearDerived(ctx.chat.id);
+  await ctx.reply("память чата стерта, архив на месте");
 });
 
 botCommands.command("memory", "Что я помню про этот чат", async (ctx) => {
-  const notes = pendingNotes(ctx.chat.id).filter(
-    (note) => note.kind === "remember",
-  );
-  const lines = [
-    `в архиве: ${countMessages(ctx.chat.id)} сообщений`,
-    `заметок: ${notes.length}`,
-  ];
+  const chatId = ctx.chat.id;
+  const who = ctx.match.trim();
 
-  if (notes.length > 0) {
-    lines.push("", ...notes.map((note) => `- ${note.text}`));
+  if (who) {
+    if (!isAdmin(ctx.from)) {
+      await ctx.reply("карточки смотрят только админы");
+      return;
+    }
+    const [personId] = resolvePeople(chatId, who);
+    if (personId === undefined) {
+      await ctx.reply("такого человека не знаю");
+      return;
+    }
+    const card = activeCard(chatId, personId);
+    const name = personName(chatId, personId);
+    await replyInChunks(
+      ctx,
+      card.length > 0
+        ? [name, ...card.map((line) => `- ${line.text}`)].join("\n")
+        : `про ${name} пока ничего`,
+    );
+    return;
   }
 
-  // Заметок может набраться много — в одно сообщение они не влезают.
+  const counts = countDerived(chatId);
+  const sleep = lastSleep(chatId);
+  const lines = [
+    getDigest(chatId) ?? "пока пусто",
+    "",
+    `людей ${counts.people}, эпизодов ${counts.episodes}, лора ${counts.lore}, сообщений в архиве ${countMessages(chatId)}`,
+    sleep
+      ? `последний сон: ${localTime(sleep.finishedAt)}, ${sleep.inputTokens}/${sleep.outputTokens} токенов`
+      : "последний сон: еще не было",
+    `за месяц: ${tokensSince(chatId, new Date(Date.now() - MONTH_MS))} токенов`,
+  ];
   await replyInChunks(ctx, lines.join("\n"));
+});
+
+botCommands.command(
+  "sleep",
+  "Заснуть и разобрать память сейчас",
+  async (ctx) => {
+    if (!isAdmin(ctx.from)) {
+      await ctx.reply("только для админов");
+      return;
+    }
+    await ctx.replyWithChatAction("typing").catch(() => {});
+    const outcome = await sleepChat(String(ctx.chat.id), { force: true });
+    if (outcome.status === "failed") {
+      await ctx.reply("сон не удался, подробности в логе");
+    } else if (outcome.status === "skipped") {
+      await ctx.reply("спать нечего");
+    } else {
+      await ctx.reply(
+        `поспал: ${outcome.messages} сообщений, ${outcome.inputTokens}/${outcome.outputTokens} токенов`,
+      );
+    }
+  },
+);
+
+botCommands.command("undosleep", "Откатить последний сон", async (ctx) => {
+  if (!isAdmin(ctx.from)) {
+    await ctx.reply("только для админов");
+    return;
+  }
+  await ctx.reply(
+    undoLastSleep(ctx.chat.id) ? "последний сон откатил" : "откатывать нечего",
+  );
 });
 
 const STICKER_STATUS_LABEL: Record<string, string> = {
