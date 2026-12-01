@@ -55,3 +55,13 @@ test("empty name falls back to telegram name", () => {
     "Саша",
   );
 });
+
+test("names next to quotes, dashes and ellipsis", () => {
+  expect(isAddressedByName("«Саша», ответь", ["Саша"])).toBe(true);
+  expect(isAddressedByName('"Саша" привет', ["Саша"])).toBe(true);
+  expect(isAddressedByName("Саша… ты тут", ["Саша"])).toBe(true);
+  expect(isAddressedByName("Саша— ответь", ["Саша"])).toBe(true);
+  expect(isAddressedByName("привет,Саша", ["Саша"])).toBe(true);
+  expect(isAddressedByName("Сашамаша пришла", ["Саша"])).toBe(false);
+  expect(isAddressedByName("пиши c++ код", ["c++"])).toBe(true);
+});

@@ -181,8 +181,8 @@ export function isAddressedByName(text: string, names: string[]): boolean {
     .filter(Boolean)
     .some((name) =>
       new RegExp(
-        `(^|\\s|[.,!?:;\\-(])${escapeRegExp(name)}(\\s|$|[.,!?:;\\-)])`,
-        "i",
+        `(?<![\\p{L}\\p{N}])${escapeRegExp(name)}(?![\\p{L}\\p{N}])`,
+        "iu",
       ).test(text),
     );
 }
