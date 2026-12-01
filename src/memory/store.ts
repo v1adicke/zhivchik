@@ -545,7 +545,10 @@ export function forgetList(
   }));
 }
 
-/** Чем выше rank, тем лучше: это инвертированный bm25 с весами колонок. */
+/**
+ * Чем выше rank, тем лучше: это инвертированный bm25 с весами колонок.
+ * CROSS JOIN, как и в архиве, чтобы FTS не спрашивали на каждый эпизод чата.
+ */
 export function searchEpisodes(
   chatId: number | string,
   terms: string[],
@@ -560,7 +563,7 @@ export function searchEpisodes(
     .query(
       `SELECT e.*, -bm25(episodes_fts, 4.0, 3.0, 2.0, 1.0) AS rank
        FROM episodes_fts
-       JOIN episodes e ON e.id = episodes_fts.rowid
+       CROSS JOIN episodes e ON e.id = episodes_fts.rowid
        WHERE episodes_fts MATCH ?1 AND e.chat_id = ?2
          AND e.date >= ?3 AND e.date <= ?4
        ORDER BY rank DESC, e.id DESC
@@ -591,7 +594,7 @@ export function searchLore(
     .query(
       `SELECT l.*, -bm25(lore_fts, 3.0, 1.0) AS rank
        FROM lore_fts
-       JOIN lore l ON l.id = lore_fts.rowid
+       CROSS JOIN lore l ON l.id = lore_fts.rowid
        WHERE lore_fts MATCH ?1 AND l.chat_id = ?2 AND l.closed_by IS NULL
        ORDER BY rank DESC, l.id DESC
        LIMIT ?3`,

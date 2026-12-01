@@ -76,6 +76,29 @@ test("search finds word forms and skips hidden messages", () => {
   expect(getRecentMessages(1, 10).map((m) => m.id)).toEqual([1, 2]);
 });
 
+test("search matches whole stems, not their prefixes", () => {
+  rememberMessage(1, msg({ id: 1, text: "который час" }));
+  rememberMessage(1, msg({ id: 2, text: "кот спит" }));
+  expect(
+    searchArchive(1, searchTerms("кот"), { limit: 5 }).map((m) => m.id),
+  ).toEqual([2]);
+});
+
+test("participants come from the recent window of the chat", () => {
+  getMemoryDb().transaction(() => {
+    rememberMessage(1, msg({ id: 1, fromId: 5, from: "Гена" }));
+    for (let id = 2; id <= 5_001; id++) {
+      rememberMessage(1, msg({ id, fromId: 7, from: "Аня" }));
+    }
+  })();
+  expect(getParticipants(1, 25).map((p) => p.name)).toEqual(["Аня"]);
+  rememberMessage(1, msg({ id: 5_002, fromId: 5, from: "Гена" }));
+  expect(getParticipants(1, 25)).toEqual([
+    { name: "Аня", username: undefined, messages: 4_999 },
+    { name: "Гена", username: undefined, messages: 1 },
+  ]);
+});
+
 test("json memory moves into the database once", async () => {
   const jsonPath = join(tmp, "chat-memory.json");
   await writeFile(

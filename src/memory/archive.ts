@@ -43,6 +43,7 @@ const COLUMNS = [
   "edited_date",
 ];
 const MESSAGE_COLUMNS = COLUMNS.join(", ");
+const PARTICIPANTS_WINDOW = 5000;
 
 const chatKey = (chatId: number | string): string => String(chatId);
 
@@ -316,6 +317,7 @@ export function getReplyChain(
   return chain.reverse();
 }
 
+/** Участники считаются по последним сообщениям, иначе большой архив тормозит каждый ответ. */
 export function getParticipants(
   chatId: number | string,
   limit: number,
@@ -325,13 +327,16 @@ export function getParticipants(
   const rows = getMemoryDb()
     .query(
       `SELECT from_name AS name, username, COUNT(*) AS messages, MAX(id)
-       FROM messages
-       WHERE chat_id = ? AND is_from_me = 0 AND id > ?
+       FROM (
+         SELECT * FROM messages WHERE chat_id = ? AND id > ?
+         ORDER BY id DESC LIMIT ?
+       )
+       WHERE is_from_me = 0
        GROUP BY COALESCE(CAST(from_id AS TEXT), from_name)
        ORDER BY messages DESC, MAX(id) DESC
        LIMIT ?`,
     )
-    .all(key, resetPoint(key) ?? -1, limit) as Array<{
+    .all(key, resetPoint(key) ?? -1, PARTICIPANTS_WINDOW, limit) as Array<{
     name: string;
     username: string | null;
     messages: number;
@@ -351,7 +356,7 @@ export function countMessages(chatId: number | string): number {
   return row.n;
 }
 
-/** Поиск по архиву по словам (BM25). Скрытые сообщения не отдаёт. */
+/** Поиск по архиву по стеммам целиком (BM25). Скрытые сообщения не отдает. */
 export function searchArchive(
   chatId: number | string,
   terms: string[],
@@ -366,18 +371,20 @@ export function searchArchive(
   const words = terms.map((term) => term.replace(/[^\p{L}\p{N}]/gu, ""));
   const query = words
     .filter(Boolean)
-    .map((word) => `"${word}"*`)
+    .map((word) => `"${word}"`)
     .join(" OR ");
   if (!query) {
     return [];
   }
 
   const exclude = opts.exclude ?? new Set<number>();
+  // CROSS JOIN держит FTS во внешнем цикле. Иначе SQLite идет по индексу
+  // messages и спрашивает FTS на каждую строку, на большом архиве это секунды.
   const rows = getMemoryDb()
     .query(
       `SELECT ${COLUMNS.map((column) => `m.${column}`).join(", ")}
        FROM messages_fts
-       JOIN messages m ON m.seq = messages_fts.rowid
+       CROSS JOIN messages m ON m.seq = messages_fts.rowid
        WHERE messages_fts MATCH ?1 AND m.chat_id = ?2 AND m.hidden = 0
          AND m.id > ?3 AND m.id >= ?4 AND m.id <= ?5
        ORDER BY bm25(messages_fts), m.id DESC
