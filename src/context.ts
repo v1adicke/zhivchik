@@ -127,19 +127,28 @@ export async function buildChatContext({
     charBudget,
   );
 
-  const memory =
-    mode === "unprompted"
-      ? digestBlock(chatId)
-      : await recallMemory({
-          chatId,
-          chatType,
-          speakerId,
-          addresseeId,
-          text: query,
-          ...recallContext(transcript, targetMessageId),
-          transcriptIds: new Set(transcript.map((message) => message.id)),
-          now: new Date(),
-        });
+  let memory: MemoryBlock | undefined;
+  try {
+    memory =
+      mode === "unprompted"
+        ? digestBlock(chatId)
+        : await recallMemory({
+            chatId,
+            chatType,
+            speakerId,
+            addresseeId,
+            text: query,
+            ...recallContext(transcript, targetMessageId),
+            transcriptIds: new Set(transcript.map((message) => message.id)),
+            now: new Date(),
+          });
+  } catch (error) {
+    // без памяти ответ хуже, но без ответа совсем плохо
+    console.error(
+      `[memory] чат ${chatId}: память не достать, отвечаю без нее:`,
+      error instanceof Error ? error.message : error,
+    );
+  }
 
   return {
     transcript,
