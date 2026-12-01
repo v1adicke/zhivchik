@@ -91,7 +91,7 @@ async function errorCode(response: Response): Promise<string> {
 
 async function generateProviderImage(
   name: string,
-  provider: ProviderConfig,
+  provider: Extract<ProviderConfig, { type: "openai-compatible" }>,
   image: { model: string; quality?: ImageQuality },
   prompt: string,
   sources: ToolImage[],
@@ -138,7 +138,7 @@ export async function generateImage({
   const provider = image.provider
     ? config.providers[image.provider]
     : undefined;
-  if (!image.provider || !provider) {
+  if (!image.provider || provider?.type !== "openai-compatible") {
     return generateOpenRouterImage(image.model, prompt, sources);
   }
 

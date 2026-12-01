@@ -115,6 +115,7 @@ function checkModels(config: BotConfig): void {
     ["service_models.sticker_picker", config.serviceModels.stickerPicker],
     ["service_models.vision", config.serviceModels.vision],
     ["service_models.media_vision", config.serviceModels.mediaVision],
+    ["service_models.memory", config.serviceModels.memory],
   ];
   for (const [path, model] of routed) {
     if (model.provider !== "openrouter" && !config.providers[model.provider]) {
@@ -128,12 +129,37 @@ function checkModels(config: BotConfig): void {
     }
   }
 
+  const embedding = config.serviceModels.embedding;
+  if (embedding.provider !== "openrouter") {
+    const own = config.providers[embedding.provider];
+    if (!own) {
+      fail(
+        "service_models.embedding.provider",
+        `неизвестный провайдер "${embedding.provider}"`,
+      );
+    } else if (own.type !== "openai-compatible") {
+      fail(
+        "service_models.embedding.provider",
+        "эмбеддинги умеют только openrouter и openai-compatible",
+      );
+    }
+  }
+
   const image = config.serviceModels.image;
   const ownImage = image.provider && image.provider !== "openrouter";
   if (ownImage && !config.providers[image.provider!]) {
     fail(
       "service_models.image.provider",
       `неизвестный провайдер "${image.provider}"`,
+    );
+  }
+  if (
+    ownImage &&
+    config.providers[image.provider!]!.type !== "openai-compatible"
+  ) {
+    fail(
+      "service_models.image.provider",
+      "картинки умеют только openai-compatible",
     );
   }
   if (image.quality && !ownImage) {
@@ -157,6 +183,8 @@ function lockedFields(file: BotFile, hasPersona: boolean): SettingField[] {
     [file.service_models?.sticker_picker, "serviceModels.stickerPicker"],
     [file.service_models?.vision, "serviceModels.vision"],
     [file.service_models?.media_vision, "serviceModels.mediaVision"],
+    [file.service_models?.memory, "serviceModels.memory"],
+    [file.service_models?.embedding, "serviceModels.embedding"],
     [file.service_models?.image, "serviceModels.image"],
     [file.service_models?.tts, "serviceModels.tts"],
   ];
@@ -225,13 +253,20 @@ export async function loadConfig(dir: string): Promise<BotConfig> {
     providers: Object.fromEntries(
       Object.entries(file.providers ?? {}).map(([name, provider]) => [
         name,
-        {
-          type: provider.type,
-          baseUrl: provider.base_url,
-          apiKeyEnv: provider.api_key_env,
-        },
+        provider.type === "anthropic"
+          ? {
+              type: provider.type,
+              ...(provider.base_url ? { baseUrl: provider.base_url } : {}),
+              apiKeyEnv: provider.api_key_env,
+            }
+          : {
+              type: provider.type,
+              baseUrl: provider.base_url,
+              apiKeyEnv: provider.api_key_env,
+            },
       ]),
     ),
+    memory: { sleepHour: file.memory?.sleep_hour ?? base.memory.sleepHour },
     models: file.models ? file.models.map(toModel) : base.models,
     defaultModel:
       file.default_model ?? file.models?.[0]?.id ?? base.defaultModel,
@@ -249,6 +284,8 @@ export async function loadConfig(dir: string): Promise<BotConfig> {
         service?.media_vision,
         base.serviceModels.mediaVision,
       ),
+      memory: toServiceModel(service?.memory, base.serviceModels.memory),
+      embedding: service?.embedding ?? base.serviceModels.embedding,
       image: service?.image ?? base.serviceModels.image,
       tts: { ...base.serviceModels.tts, ...service?.tts },
     },

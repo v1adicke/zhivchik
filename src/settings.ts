@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ConfigError } from "./config/load";
 import type {
   BotConfig,
+  EmbeddingModelConfig,
   ModelConfig,
   ServiceKind,
   ServiceModelConfig,
@@ -22,6 +23,7 @@ export type BotSettings = {
   models?: ModelConfig[];
   defaultModel?: string;
   serviceModels?: Partial<Record<ServiceKind, ServiceModelConfig>> & {
+    embedding?: EmbeddingModelConfig;
     image?: { model: string };
     tts?: { model?: string; voice?: string };
   };
@@ -73,6 +75,10 @@ const settingsSchema = z.object({
       stickerPicker: serviceModel.optional(),
       vision: serviceModel.optional(),
       mediaVision: serviceModel.optional(),
+      memory: serviceModel.optional(),
+      embedding: z
+        .object({ provider: z.string(), model: z.string() })
+        .optional(),
       image: z.object({ model: z.string() }).optional(),
       tts: z
         .object({ model: z.string().optional(), voice: z.string().optional() })
@@ -122,6 +128,7 @@ const SERVICE_KINDS: ServiceKind[] = [
   "stickerPicker",
   "vision",
   "mediaVision",
+  "memory",
 ];
 
 export function applySettings(
@@ -167,6 +174,9 @@ export function applySettings(
     if (value && open(`serviceModels.${kind}`)) {
       next.serviceModels[kind] = value;
     }
+  }
+  if (services.embedding && open("serviceModels.embedding")) {
+    next.serviceModels.embedding = services.embedding;
   }
   if (services.image && open("serviceModels.image")) {
     next.serviceModels.image = services.image;

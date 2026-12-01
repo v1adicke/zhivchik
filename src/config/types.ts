@@ -8,7 +8,8 @@ export type ServiceKind =
   | "classifier"
   | "stickerPicker"
   | "vision"
-  | "mediaVision";
+  | "mediaVision"
+  | "memory";
 
 export type SettingField =
   | "name"
@@ -20,15 +21,13 @@ export type SettingField =
   | "features"
   | "models"
   | "defaultModel"
-  | `serviceModels.${ServiceKind | "image" | "tts"}`;
+  | `serviceModels.${ServiceKind | "image" | "tts" | "embedding"}`;
 
 export type Reasoning = "low" | "medium" | "high";
 
-export type ProviderConfig = {
-  type: "openai-compatible";
-  baseUrl: string;
-  apiKeyEnv: string;
-};
+export type ProviderConfig =
+  | { type: "openai-compatible"; baseUrl: string; apiKeyEnv: string }
+  | { type: "anthropic"; baseUrl?: string; apiKeyEnv: string };
 
 export type ModelConfig = {
   id: string;
@@ -46,6 +45,11 @@ export type ServiceModelConfig = {
   model: string;
   providerOrder?: string[];
   reasoning?: Reasoning;
+};
+
+export type EmbeddingModelConfig = {
+  provider: string;
+  model: string;
 };
 
 export type SeedSticker = Pick<
@@ -76,6 +80,7 @@ export type BotConfig = {
     unpromptedStickers: boolean;
     mediaIngest: boolean;
   };
+  memory: { sleepHour: number };
   providers: Record<string, ProviderConfig>;
   models: ModelConfig[];
   defaultModel: string;
@@ -84,6 +89,8 @@ export type BotConfig = {
     stickerPicker: ServiceModelConfig;
     vision: ServiceModelConfig;
     mediaVision: ServiceModelConfig;
+    memory: ServiceModelConfig;
+    embedding: EmbeddingModelConfig;
     // без provider картинки идут через OpenRouter
     image: { model: string; provider?: string; quality?: ImageQuality };
     tts: { model: string; voice: string };

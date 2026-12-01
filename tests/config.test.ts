@@ -1,10 +1,21 @@
 import { expect, test } from "bun:test";
-import { checkProviderKeys, describeConfig } from "../src/config";
+import { join } from "node:path";
+import {
+  checkProviderKeys,
+  describeConfig,
+  getConfig,
+  initConfig,
+} from "../src/config";
 import { defaultConfig } from "../src/config/defaults";
 import { loadConfig } from "../src/config/load";
 import { restoreEnvAfterAll, writeConfigDir } from "./helpers";
 
-restoreEnvAfterAll(["TEST_Y_KEY", "TEST_MISSING_KEY", "TEST_IMAGES_KEY"]);
+restoreEnvAfterAll([
+  "TEST_Y_KEY",
+  "TEST_MISSING_KEY",
+  "TEST_IMAGES_KEY",
+  "TEST_CLAUDE_KEY",
+]);
 
 test("no config dir gives defaults", async () => {
   const config = await loadConfig("/nonexistent/zhivchik-config");
@@ -243,4 +254,63 @@ test("the image provider key is checked at start", async () => {
   const dir = await writeConfigDir({ "bot.yaml": ownImageProvider });
   const config = await loadConfig(dir);
   expect(() => checkProviderKeys(config)).toThrow(/TEST_IMAGES_KEY/);
+});
+
+test("anthropic provider loads and needs its key", async () => {
+  const dir = await writeConfigDir({
+    "bot.yaml": `providers:\n  claude:\n    type: anthropic\n    api_key_env: TEST_CLAUDE_KEY\nservice_models:\n  memory:\n    provider: claude\n    model: claude-opus-5-5\n`,
+  });
+  delete process.env.TEST_CLAUDE_KEY;
+  await expect(initConfig(dir, join(dir, "s.json"))).rejects.toThrow(
+    /TEST_CLAUDE_KEY/,
+  );
+  process.env.TEST_CLAUDE_KEY = "k";
+  await initConfig(dir, join(dir, "s.json"));
+  expect(getConfig().providers.claude).toEqual({
+    type: "anthropic",
+    apiKeyEnv: "TEST_CLAUDE_KEY",
+  });
+  expect(getConfig().serviceModels.memory).toEqual({
+    provider: "claude",
+    model: "claude-opus-5-5",
+  });
+});
+
+test("memory defaults", () => {
+  const config = defaultConfig();
+  expect(config.serviceModels.memory).toEqual({
+    provider: "openrouter",
+    model: "google/gemini-3.1-flash-lite",
+  });
+  expect(config.serviceModels.embedding).toEqual({
+    provider: "openrouter",
+    model: "qwen/qwen3-embedding-8b",
+  });
+  expect(config.memory.sleepHour).toBe(4);
+});
+
+test("memory.sleep_hour must be 0..23", async () => {
+  const dir = await writeConfigDir({
+    "bot.yaml": "memory:\n  sleep_hour: 24\n",
+  });
+  await expect(loadConfig(dir)).rejects.toThrow(/memory\.sleep_hour/);
+});
+
+test("embedding provider can not be anthropic", async () => {
+  // у Anthropic нет API эмбеддингов
+  const dir = await writeConfigDir({
+    "bot.yaml": `providers:\n  claude:\n    type: anthropic\n    api_key_env: TEST_CLAUDE_KEY\nservice_models:\n  embedding:\n    provider: claude\n    model: x\n`,
+  });
+  await expect(loadConfig(dir)).rejects.toThrow(
+    /service_models\.embedding\.provider/,
+  );
+});
+
+test("image provider can not be anthropic", async () => {
+  const dir = await writeConfigDir({
+    "bot.yaml": `providers:\n  claude:\n    type: anthropic\n    api_key_env: TEST_CLAUDE_KEY\nservice_models:\n  image:\n    provider: claude\n    model: x\n`,
+  });
+  await expect(loadConfig(dir)).rejects.toThrow(
+    /service_models\.image\.provider: картинки умеют только openai-compatible/,
+  );
 });

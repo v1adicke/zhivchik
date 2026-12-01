@@ -21,7 +21,11 @@ export type TextField =
   | "timezoneOffsetHours"
   | "ttsVoice";
 
-export type ModelField = "defaultModel" | ServiceKind | "image" | "ttsModel";
+export type ModelField =
+  | "defaultModel"
+  | Exclude<ServiceKind, "memory">
+  | "image"
+  | "ttsModel";
 
 type Field = TextField | ModelField;
 type Feature = keyof BotConfig["features"];

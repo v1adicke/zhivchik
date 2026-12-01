@@ -114,9 +114,20 @@ providers:
     api_key_env: OPENAI_API_KEY
 ```
 
-- `type`: пока только `openai-compatible`.
-- `base_url`: адрес API.
+- `type`: `openai-compatible` или `anthropic`.
+- `base_url`: адрес API. У `anthropic` необязателен, по умолчанию официальный.
 - `api_key_env`: имя переменной окружения с ключом. Если переменной нет, бот не запустится и напишет об этом в лог.
+
+Модели Claude подключаются провайдером типа `anthropic`:
+
+```yaml
+providers:
+  claude:
+    type: anthropic
+    api_key_env: ANTHROPIC_API_KEY
+```
+
+У Anthropic нет API эмбеддингов и картинок, поэтому такой провайдер подходит для моделей ответов и служебных моделей, кроме `embedding` и `image`.
 
 ### Служебные модели
 
@@ -137,9 +148,11 @@ service_models:
 | `vision`         | описывает картинки для моделей без `vision`          | `google/gemini-3.1-flash-lite`                  |
 | `media_vision`   | описывает вложения для памяти                        | `google/gemini-3.1-flash-lite`                  |
 | `image`          | рисует картинки, поля `provider`, `model`, `quality` | `microsoft/mai-image-2.7-flash`                 |
+| `memory`         | ведет память: выделяет факты из переписки            | `google/gemini-3.1-flash-lite`                  |
+| `embedding`      | считает эмбеддинги для поиска по памяти              | `qwen/qwen3-embedding-8b`                       |
 | `tts`            | записывает голосовые, поля `model` и `voice`         | `google/gemini-3.1-flash-tts-preview`, `Achird` |
 
-У первых четырех те же поля, что у моделей: `provider`, `model`, `provider_order`, `reasoning`. Голос всегда идет через OpenRouter.
+У первых четырех и у `memory` те же поля, что у моделей: `provider`, `model`, `provider_order`, `reasoning`. У `embedding` только `provider` и `model`, провайдер там `openrouter` или свой `openai-compatible`. Голос всегда идет через OpenRouter.
 
 Картинки по умолчанию тоже рисуются через OpenRouter, но их можно отдать своему провайдеру с API картинок как у OpenAI, например чтобы платить своим ключом:
 
@@ -155,6 +168,15 @@ service_models:
 ```
 
 `quality` бывает `low`, `medium`, `high` или `auto` и работает только со своим провайдером. Одна картинка может считаться до двух минут, бот ждет до 120 секунд. Если свой провайдер ответил ошибкой, не уложился во время или у ключа кончились деньги, бот пишет об этом строку в лог и рисует встроенной моделью через OpenRouter, если его ключ задан.
+
+### Память
+
+```yaml
+memory:
+  sleep_hour: 4
+```
+
+- `sleep_hour`: час суток от 0 до 23, когда бот разбирает накопленное за день. Считается по `timezone_offset_hours`. По умолчанию `4`.
 
 ## persona.md
 

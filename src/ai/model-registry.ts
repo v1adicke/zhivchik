@@ -1,21 +1,26 @@
-import type { LanguageModel } from "ai";
+import type { EmbeddingModel, LanguageModel } from "ai";
+import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { getConfig, getSettings } from "../config";
-import type { ModelConfig, ServiceModelConfig } from "../config/types";
+import type {
+  ModelConfig,
+  ProviderConfig,
+  ServiceKind,
+  ServiceModelConfig,
+} from "../config/types";
 import { openRouterKey } from "../settings";
-
-type ServiceModelKind =
-  | "classifier"
-  | "stickerPicker"
-  | "vision"
-  | "mediaVision";
 
 let openrouter: {
   key: string | undefined;
   provider: ReturnType<typeof createOpenRouter>;
 } | null = null;
+let openrouterEmbeddings: {
+  key: string | undefined;
+  client: ReturnType<typeof createOpenAICompatible>;
+} | null = null;
 const compatible = new Map<string, ReturnType<typeof createOpenAICompatible>>();
+const anthropic = new Map<string, ReturnType<typeof createAnthropic>>();
 
 export function getOpenRouterKey(): string | undefined {
   return openRouterKey(getSettings());
@@ -60,16 +65,34 @@ function resolveModel(model: ServiceModelConfig): LanguageModel {
   if (!provider) {
     throw new Error(`unknown provider "${model.provider}"`);
   }
-  let client = compatible.get(model.provider);
+  if (provider.type === "anthropic") {
+    let client = anthropic.get(model.provider);
+    if (!client) {
+      client = createAnthropic({
+        apiKey: process.env[provider.apiKeyEnv],
+        baseURL: provider.baseUrl,
+      });
+      anthropic.set(model.provider, client);
+    }
+    return client(model.model);
+  }
+  return compatibleClient(model.provider, provider).chatModel(model.model);
+}
+
+function compatibleClient(
+  name: string,
+  provider: Extract<ProviderConfig, { type: "openai-compatible" }>,
+): ReturnType<typeof createOpenAICompatible> {
+  let client = compatible.get(name);
   if (!client) {
     client = createOpenAICompatible({
-      name: model.provider,
+      name,
       baseURL: provider.baseUrl,
       apiKey: process.env[provider.apiKeyEnv],
     });
-    compatible.set(model.provider, client);
+    compatible.set(name, client);
   }
-  return client.chatModel(model.model);
+  return client;
 }
 
 function findModel(value: unknown): ModelConfig | undefined {
@@ -106,8 +129,32 @@ export function getChatModel(value: unknown): LanguageModel {
   return resolveModel(model);
 }
 
-export function getServiceModel(kind: ServiceModelKind): LanguageModel {
+export function getServiceModel(kind: ServiceKind): LanguageModel {
   return resolveModel(getConfig().serviceModels[kind]);
+}
+
+export function getEmbeddingModel(): EmbeddingModel {
+  const { provider: name, model } = getConfig().serviceModels.embedding;
+  if (name === "openrouter") {
+    const key = getOpenRouterKey();
+    if (!openrouterEmbeddings || openrouterEmbeddings.key !== key) {
+      openrouterEmbeddings = {
+        key,
+        client: createOpenAICompatible({
+          name: "openrouter",
+          baseURL: "https://openrouter.ai/api/v1",
+          apiKey: key,
+        }),
+      };
+    }
+    return openrouterEmbeddings.client.embeddingModel(model);
+  }
+
+  const provider = getConfig().providers[name];
+  if (provider?.type !== "openai-compatible") {
+    throw new Error(`provider "${name}" has no embeddings`);
+  }
+  return compatibleClient(name, provider).embeddingModel(model);
 }
 
 export function getImageModelId(): string {

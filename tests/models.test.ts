@@ -5,6 +5,7 @@ import {
   getChatModel,
   getChatModelId,
   getChatModels,
+  getEmbeddingModel,
   getImageModelId,
   getServiceModel,
   getTtsSettings,
@@ -15,7 +16,7 @@ import { initConfig, setConfig, updateSettings } from "../src/config";
 import type { ModelConfig } from "../src/config/types";
 import { restoreEnvAfterAll, testConfig, writeConfigDir } from "./helpers";
 
-restoreEnvAfterAll(["TEST_Y_KEY", "OPENROUTER_API_KEY"]);
+restoreEnvAfterAll(["TEST_Y_KEY", "TEST_CLAUDE_KEY", "OPENROUTER_API_KEY"]);
 
 type Body = {
   model?: string;
@@ -149,4 +150,34 @@ test("settings key is used when env has none, env wins otherwise", async () => {
     prompt: "hi",
   });
   expect(last.headers.get("authorization")).toBe("Bearer from-env");
+});
+
+test("memory model can be anthropic", () => {
+  process.env.TEST_CLAUDE_KEY = "k";
+  setConfig(
+    testConfig({
+      providers: {
+        claude: { type: "anthropic", apiKeyEnv: "TEST_CLAUDE_KEY" },
+      },
+      serviceModels: {
+        ...testConfig().serviceModels,
+        memory: { provider: "claude", model: "claude-opus-5-5" },
+      },
+    }),
+  );
+  const model = getServiceModel("memory");
+  expect(typeof model === "string" ? model : model.provider).toBe(
+    "anthropic.messages",
+  );
+  expect(typeof model === "string" ? model : model.modelId).toBe(
+    "claude-opus-5-5",
+  );
+});
+
+test("embedding model defaults to openrouter qwen", () => {
+  setConfig(testConfig());
+  const model = getEmbeddingModel();
+  expect(typeof model === "string" ? model : model.modelId).toBe(
+    "qwen/qwen3-embedding-8b",
+  );
 });

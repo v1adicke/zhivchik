@@ -33,6 +33,10 @@ description: весёлый участник чата
 #     type: openai-compatible
 #     base_url: https://llm.api.cloud.yandex.net/v1
 #     api_key_env: YC_API_KEY
+#   # Claude от Anthropic, эмбеддингов и картинок у него нет
+#   claude:
+#     type: anthropic
+#     api_key_env: ANTHROPIC_API_KEY
 
 # свои модели целиком заменяют встроенный список
 # models:
@@ -42,6 +46,7 @@ description: весёлый участник чата
 # служебные модели, незаданные берутся по умолчанию
 # service_models:
 #   media_vision: { provider: openrouter, model: x-ai/grok-4.3 }
+#   memory: { provider: claude, model: claude-opus-5-5 }
 #   image: { model: microsoft/mai-image-2.7-flash }
 #   картинки своим ключом OpenAI, при ошибке бот рисует через OpenRouter:
 #   image: { provider: openai_images, model: gpt-image-2.6-flare, quality: medium }

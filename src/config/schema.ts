@@ -53,14 +53,29 @@ export const botFileSchema = z
     providers: z
       .record(
         z.string(),
-        z
-          .object({
-            type: z.literal("openai-compatible"),
-            base_url: z.url(),
-            api_key_env: z.string().min(1),
-          })
-          .strict(),
+        z.discriminatedUnion("type", [
+          z
+            .object({
+              type: z.literal("openai-compatible"),
+              base_url: z.url(),
+              api_key_env: z.string().min(1),
+            })
+            .strict(),
+          z
+            .object({
+              type: z.literal("anthropic"),
+              base_url: z.url().optional(),
+              api_key_env: z.string().min(1),
+            })
+            .strict(),
+        ]),
       )
+      .optional(),
+    memory: z
+      .object({
+        sleep_hour: z.number().int().min(0).max(23).optional(),
+      })
+      .strict()
       .optional(),
     models: z.array(model).min(1).optional(),
     default_model: z.string().min(1).optional(),
@@ -70,6 +85,14 @@ export const botFileSchema = z
         sticker_picker: serviceModel.optional(),
         vision: serviceModel.optional(),
         media_vision: serviceModel.optional(),
+        memory: serviceModel.optional(),
+        embedding: z
+          .object({
+            provider: z.string().min(1).default("openrouter"),
+            model: z.string().min(1),
+          })
+          .strict()
+          .optional(),
         image: z
           .object({
             provider: z.string().min(1).optional(),
