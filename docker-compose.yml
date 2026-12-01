@@ -1,6 +1,6 @@
 services:
   bot:
-    image: ghcr.io/v1adicke/persona-bot:1
+    image: ghcr.io/v1adicke/zhivchik:1
     restart: unless-stopped
     env_file: .env
     volumes:

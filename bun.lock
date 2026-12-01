@@ -3,7 +3,7 @@
   "configVersion": 0,
   "workspaces": {
     "": {
-      "name": "persona-bot",
+      "name": "zhivchik",
       "dependencies": {
         "@ai-sdk/openai-compatible": "^2.0.47",
         "@grammyjs/auto-retry": "^2.0.2",

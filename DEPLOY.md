@@ -12,8 +12,8 @@
 
 ```bash
 mkdir bot && cd bot
-curl -O https://raw.githubusercontent.com/v1adicke/persona-bot/main/docker-compose.yml
-curl -o .env https://raw.githubusercontent.com/v1adicke/persona-bot/main/.env.example
+curl -O https://raw.githubusercontent.com/v1adicke/zhivchik/main/docker-compose.yml
+curl -o .env https://raw.githubusercontent.com/v1adicke/zhivchik/main/.env.example
 ```
 
 Впишите токен в `TELEGRAM_API_KEY` в `.env` и запустите:
@@ -70,7 +70,7 @@ sudo tar czf bot-backup.tgz .env config data
 Нужны Bun 1.4 и ffmpeg, без ffmpeg не будут работать голосовые.
 
 ```bash
-git clone https://github.com/v1adicke/persona-bot.git && cd persona-bot
+git clone https://github.com/v1adicke/zhivchik.git && cd zhivchik
 bun install --production --ignore-scripts
 cp .env.example .env
 bun run start

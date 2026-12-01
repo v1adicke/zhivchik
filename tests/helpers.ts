@@ -12,7 +12,7 @@ export function testConfig(overrides: Partial<BotConfig> = {}): BotConfig {
 export async function writeConfigDir(
   files: Record<string, string>,
 ): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "persona-bot-config-"));
+  const dir = await mkdtemp(join(tmpdir(), "zhivchik-config-"));
   for (const [name, content] of Object.entries(files)) {
     await writeFile(join(dir, name), content);
   }

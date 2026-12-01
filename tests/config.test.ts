@@ -7,7 +7,7 @@ import { restoreEnvAfterAll, writeConfigDir } from "./helpers";
 restoreEnvAfterAll(["TEST_Y_KEY", "TEST_MISSING_KEY"]);
 
 test("no config dir gives defaults", async () => {
-  const config = await loadConfig("/nonexistent/persona-bot-config");
+  const config = await loadConfig("/nonexistent/zhivchik-config");
   expect(config.defaultModel).toBe("gemini-3.1-flash-lite");
   expect(config.features).toEqual({
     images: true,
@@ -127,7 +127,7 @@ test("seed stickers get ready and seed", async () => {
 
 test("startup summary says where the config came from", async () => {
   const missing = await describeConfig(
-    "/nonexistent/persona-bot-config",
+    "/nonexistent/zhivchik-config",
     defaultConfig(),
     true,
   );

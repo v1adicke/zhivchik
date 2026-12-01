@@ -119,3 +119,8 @@ test("only the root config and data folders are ignored", () => {
   expect(ignored("src/config/new.ts")).toBe(false);
   expect(ignored("src/data/new.ts")).toBe(false);
 });
+
+test("the project has a license and a changelog", async () => {
+  expect(await read("LICENSE")).toContain("MIT License");
+  expect(await read("CHANGELOG.md")).toContain("## 1.0.0");
+});

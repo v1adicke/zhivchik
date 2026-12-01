@@ -215,7 +215,7 @@ async function generateGeminiSpeech({
 async function convertPcmToOggOpus(
   pcm: Uint8Array,
 ): Promise<{ audio: Uint8Array; format: string }> {
-  const dir = await mkdtemp(join(tmpdir(), "persona-bot-tts-"));
+  const dir = await mkdtemp(join(tmpdir(), "zhivchik-tts-"));
   const inputPath = join(dir, "voice.pcm");
   const outputPath = join(dir, "voice.ogg");
 

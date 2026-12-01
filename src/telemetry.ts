@@ -42,7 +42,7 @@ export function initializeTelemetry(): void {
   }
 
   telemetrySdk = new NodeSDK({
-    serviceName: process.env.OTEL_SERVICE_NAME ?? "persona-bot",
+    serviceName: process.env.OTEL_SERVICE_NAME ?? "zhivchik",
     traceExporter: new OTLPTraceExporter(),
   });
   telemetrySdk.start();

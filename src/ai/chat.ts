@@ -133,7 +133,7 @@ export async function* askChatStream({
     temperature: 1,
     experimental_telemetry: {
       isEnabled: isAiTelemetryEnabled(),
-      functionId: "persona-bot.chat",
+      functionId: "zhivchik.chat",
       recordInputs: shouldRecordAiTelemetryInputs(),
       recordOutputs: shouldRecordAiTelemetryOutputs(),
       metadata: {
