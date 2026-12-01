@@ -35,6 +35,17 @@ export {
   undoLastSleep,
   writeSleep,
 } from "./store";
+export {
+  EMBED_DIMS,
+  EMBED_TIMEOUT_MS,
+  defaultEmbed,
+  embedItems,
+  embedMissing,
+  embedQuery,
+  fitVector,
+  searchVectors,
+  type EmbedFn,
+} from "./vectors";
 export type {
   CardLine,
   Episode,

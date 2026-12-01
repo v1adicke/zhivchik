@@ -197,6 +197,16 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX sleeps_chat ON sleeps (chat_id);
   `,
+  `
+  CREATE TABLE vectors (
+    chat_id TEXT NOT NULL,
+    ref TEXT NOT NULL,
+    model TEXT NOT NULL,
+    dims INTEGER NOT NULL,
+    vec BLOB NOT NULL,
+    PRIMARY KEY (chat_id, ref)
+  );
+  `,
 ];
 
 let current: Database | undefined;

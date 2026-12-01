@@ -83,3 +83,21 @@ export function sampleWrite(): MemoryWrite {
     digest: "выжимка",
   };
 }
+
+export async function fakeEmbed(texts: string[]): Promise<Float32Array[]> {
+  return texts.map((text) => {
+    const vector = new Float32Array(1024);
+    for (const word of text.toLowerCase().split(/[^\p{L}\p{N}]+/u)) {
+      if (!word) {
+        continue;
+      }
+      let hash = 0;
+      for (const char of word) {
+        hash = (hash * 31 + char.codePointAt(0)!) % 1024;
+      }
+      vector[hash] = (vector[hash] ?? 0) + 1;
+    }
+    const length = Math.hypot(...vector) || 1;
+    return vector.map((value) => value / length);
+  });
+}

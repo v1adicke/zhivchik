@@ -1,0 +1,107 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { getConfig, setConfig } from "../src/config";
+import {
+  closeMemoryDb,
+  embedItems,
+  embedMissing,
+  embedQuery,
+  fitVector,
+  getMemoryDb,
+  openMemoryDb,
+  searchVectors,
+  writeSleep,
+} from "../src/memory";
+import { testConfig } from "./helpers";
+import { fakeEmbed, meta, writeWithEpisodes } from "./memory-helpers";
+
+const originalConfig = (() => {
+  try {
+    return getConfig();
+  } catch {
+    return undefined;
+  }
+})();
+
+beforeEach(() => {
+  openMemoryDb(":memory:");
+  setConfig(testConfig());
+});
+
+afterEach(() => {
+  closeMemoryDb();
+  if (originalConfig) {
+    setConfig(originalConfig);
+  }
+});
+
+function seedEpisodes() {
+  writeSleep(
+    1,
+    writeWithEpisodes([{ tags: ["кино"] }, { tags: ["пельмени"] }]),
+    meta({ toMessageId: 5 }),
+  );
+}
+
+test("long vectors are cut to 1024 and normalized", () => {
+  const v = fitVector(Array.from({ length: 4096 }, () => 1));
+  expect(v.length).toBe(1024);
+  expect(Math.hypot(...v)).toBeCloseTo(1, 5);
+});
+
+test("stored vectors find the nearest item", async () => {
+  seedEpisodes();
+  expect(await embedItems(1, ["episode:1", "episode:2"], fakeEmbed)).toBe(2);
+  const query = (await fakeEmbed(["пельмени"]))[0]!;
+  expect(searchVectors(1, query, 1)[0]!.ref).toBe("episode:2");
+});
+
+test("search sees vectors written after a cached search", async () => {
+  seedEpisodes();
+  const query = (await fakeEmbed(["пельмени"]))[0]!;
+  await embedItems(1, ["episode:1"], fakeEmbed);
+  expect(searchVectors(1, query, 5).map((hit) => hit.ref)).toEqual([
+    "episode:1",
+  ]);
+  await embedItems(1, ["episode:2"], fakeEmbed);
+  expect(searchVectors(1, query, 1)[0]!.ref).toBe("episode:2");
+});
+
+test("a hanging api does not hold the query longer than the timeout", async () => {
+  const started = performance.now();
+  const result = await embedQuery("что угодно", {
+    embed: () => new Promise(() => {}),
+    timeoutMs: 50,
+  });
+  expect(result).toBeUndefined();
+  expect(performance.now() - started).toBeLessThan(150);
+});
+
+test("a failing query embed returns undefined", async () => {
+  const result = await embedQuery("что угодно", {
+    embed: async () => {
+      throw new Error("401");
+    },
+  });
+  expect(result).toBeUndefined();
+});
+
+test("vectors of another model are rebuilt", async () => {
+  seedEpisodes();
+  await embedItems(1, ["episode:1", "episode:2"], fakeEmbed);
+  const db = getMemoryDb();
+  db.run("UPDATE vectors SET model = 'old'");
+  expect(await embedMissing(1, fakeEmbed)).toBe(2);
+  const models = db.query("SELECT DISTINCT model FROM vectors").all();
+  expect(models).toEqual([{ model: "openrouter/qwen/qwen3-embedding-8b" }]);
+  expect(await embedMissing(1, fakeEmbed)).toBe(0);
+});
+
+test("an api error writes nothing and does not throw", async () => {
+  seedEpisodes();
+  expect(
+    await embedItems(1, ["episode:1"], async () => {
+      throw new Error("401");
+    }),
+  ).toBe(0);
+  expect(getMemoryDb().query("SELECT * FROM vectors").all()).toEqual([]);
+});
