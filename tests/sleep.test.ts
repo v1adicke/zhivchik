@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { createAnthropic } from "@ai-sdk/anthropic";
+import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { getConfig, setConfig } from "../src/config";
 import {
   SLEEP_NIGHT_LIMITS,
@@ -406,6 +407,64 @@ test("anthropic requests use native structured output", async () => {
   });
   const tools = (body.tools as { name: string }[]).map((tool) => tool.name);
   expect(tools.sort()).toEqual(["searchArchive", "searchMemory"]);
+});
+
+function compatibleWithFetch(
+  bodies: Record<string, unknown>[],
+  result: SleepResult,
+) {
+  const provider = createOpenAICompatible({
+    name: "compatible",
+    baseURL: "https://llm.test/v1",
+    apiKey: "test",
+    fetch: (async (_url: unknown, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return Response.json({
+        id: "chatcmpl-1",
+        object: "chat.completion",
+        created: 0,
+        model: "some-model",
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: JSON.stringify(result) },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 },
+      });
+    }) as typeof fetch,
+  });
+  return provider.chatModel("some-model");
+}
+
+test("the sleep marks its stable prefix for the anthropic cache only", async () => {
+  seedChat(1, 40);
+  const anthropic: Record<string, unknown>[] = [];
+  await sleepChat("1", {
+    model: anthropicWithFetch(anthropic, validResult()),
+    embed: fakeEmbed,
+  });
+  const body = anthropic[0]!;
+  const system = body.system as { text: string; cache_control?: unknown }[];
+  expect(system.at(-1)!.text).toBe(SLEEP_RULES);
+  expect(system.at(-1)!.cache_control).toEqual({ type: "ephemeral" });
+  const [user] = body.messages as {
+    content: { text: string; cache_control?: unknown }[];
+  }[];
+  expect(user!.content.at(-1)!.text).toContain("[РАЗГОВОР]");
+  expect(user!.content.at(-1)!.cache_control).toEqual({ type: "ephemeral" });
+
+  getMemoryDb().run("DELETE FROM sleeps");
+  const compatible: Record<string, unknown>[] = [];
+  const outcome = await sleepChat("1", {
+    model: compatibleWithFetch(compatible, validResult()),
+    embed: fakeEmbed,
+    force: true,
+  });
+  expect(outcome.status).toBe("done");
+  expect(JSON.stringify(compatible[0])).toContain("[РАЗГОВОР]");
+  expect(JSON.stringify(compatible[0])).not.toContain("cache_control");
 });
 
 test("the prompt carries notes with authors and the forget list", async () => {

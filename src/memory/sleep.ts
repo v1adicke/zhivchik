@@ -7,6 +7,7 @@ import {
   tool,
   TypeValidationError,
   type LanguageModel,
+  type ModelMessage,
 } from "ai";
 import { z } from "zod";
 import { isAdminId } from "../admin";
@@ -31,6 +32,7 @@ import {
   buildSleepPrompt,
   formatEpisode,
   formatLoreItem,
+  SLEEP_RULES,
   type SleepForget,
   type SleepInput,
   type SleepPerson,
@@ -132,14 +134,36 @@ function resolveDeps(deps: SleepDeps): Deps {
   };
 }
 
+function isAnthropic(model: LanguageModel): boolean {
+  return typeof model !== "string" && model.provider === "anthropic.messages";
+}
+
 /**
  * Новые модели Anthropic отвечают 400 на принудительный tool_choice, а без
  * этой опции @ai-sdk/anthropic может просить JSON принудительным вызовом тула.
  */
 export function providerOptions(model: LanguageModel) {
-  return typeof model !== "string" && model.provider === "anthropic.messages"
+  return isAnthropic(model)
     ? { anthropic: { structuredOutputMode: "outputFormat" as const } }
     : undefined;
+}
+
+/**
+ * Правила и часть разговора одинаковы на всех шагах с инструментами, поэтому
+ * у Anthropic они помечаются для кэша и со второго шага читаются из него.
+ */
+function sleepMessages(model: LanguageModel, task: string): ModelMessage[] {
+  const cache = isAnthropic(model)
+    ? {
+        providerOptions: {
+          anthropic: { cacheControl: { type: "ephemeral" as const } },
+        },
+      }
+    : {};
+  return [
+    { role: "system", content: SLEEP_RULES, ...cache },
+    { role: "user", content: task, ...cache },
+  ];
 }
 
 /** Без тел ответов: в них текст чата, а в логе ему не место. */
@@ -662,14 +686,14 @@ async function sleepPart(
   deps: Deps,
 ): Promise<Usage | undefined> {
   const context = gatherContext(chatId, part, deps);
-  const prompt = buildSleepPrompt({
+  const task = buildSleepPrompt({
     ...context,
     transcript: formatSleepTranscript(part, { tzOffsetHours: tzOffset() }),
     lastPart,
   });
   const result = await generateText({
     model: deps.model,
-    prompt,
+    messages: sleepMessages(deps.model, task),
     output: Output.object({ schema: sleepResultSchema }),
     tools: sleepTools(chatId, part[0]!.id),
     stopWhen: stepCountIs(SLEEP_TOOL_STEPS),
