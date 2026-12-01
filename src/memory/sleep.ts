@@ -285,7 +285,15 @@ function gatherContext(
           : personName(chatId, note.authorId),
       admin: note.authorId !== undefined && deps.isAdmin(note.authorId),
     })),
-    forgets: forgetList(chatId).map((forget) => forget.text),
+    forgets: forgetList(chatId).map((forget) => ({
+      text: forget.text,
+      authorId: forget.authorId,
+      authorName:
+        forget.authorId === undefined
+          ? undefined
+          : personName(chatId, forget.authorId),
+      admin: forget.authorId !== undefined && deps.isAdmin(forget.authorId),
+    })),
     month: endedMonth(chatId, part),
   };
 }

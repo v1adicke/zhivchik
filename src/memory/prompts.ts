@@ -77,9 +77,9 @@ export const SLEEP_RULES = `[ПРАВИЛА ПАМЯТИ]
 
 Прозвища (aliases): новые имена, ники и прозвища людей с их id, например «фикус» для человека, которого так зовут в чате. Уже известные имена не повторяй.
 
-Заметки. Это просьбы людей «запомни» и «забудь». Просьбу «запомни» внеси в карточку или лор как слова ее автора. Просьбу «забудь» выполни: найди среди показанных строк карточек, лора и эпизодов то, о чем просят забыть, и верни в forgotten запись с id заметки, id строк (cardLineIds), лора (loreIds) и эпизодов (episodeIds) и коротким summary: о чем речь, без подробностей. Если нужного не видно, поищи searchMemory. Права проверит программа: она забудет только то, на что у автора есть право, остальное оставит. Если ничего подходящего нет, верни запись с пустыми списками. Забытое не пересказывай в digest. В notesDone верни id разобранных просьб «запомни».
+Заметки. Это просьбы людей «запомни» и «забудь». Просьбу «запомни» внеси в карточку или лор как слова ее автора. Просьбу «забудь» выполни и не записывай того, о чем просят забыть, ни из этого разговора, ни из старого: найди среди показанных строк карточек, лора и эпизодов то, о чем просят забыть, и верни в forgotten запись с id заметки, id строк (cardLineIds), лора (loreIds) и эпизодов (episodeIds) и коротким summary: о чем речь, без подробностей. Если нужного не видно, поищи searchMemory. Права проверит программа: она забудет только то, на что у автора есть право, остальное оставит. Если ничего подходящего нет, верни запись с пустыми списками. Забытое не пересказывай в digest. В notesDone верни id разобранных просьб «запомни».
 
-Забытое. Из списка забытого ничего не записывай заново, даже если об этом снова говорят.
+Забытое. Из списка забытого ничего не записывай заново, даже если об этом снова говорят. Если у строки списка есть пометка «только о ...», она относится лишь к записям об этом человеке, о других людях и о чате пиши как обычно.
 
 Выжимка (digest): то, что бот держит в голове постоянно, не больше 1500 токенов. Кто есть кто по строке на каждого активного участника, что сейчас в ходу в чате, ближайшие планы. Перепиши текущую выжимку с учетом нового, а не дописывай в конец.
 
@@ -103,13 +103,20 @@ export type SleepNote = {
   admin: boolean;
 };
 
+export type SleepForget = {
+  text: string;
+  authorId?: number;
+  authorName?: string;
+  admin: boolean;
+};
+
 export type SleepInput = {
   transcript: string;
   people: SleepPerson[];
   lore: LoreItem[];
   digest?: string;
   notes: SleepNote[];
-  forgets: string[];
+  forgets: SleepForget[];
   month?: { month: string; episodes: Episode[] };
   lastPart: boolean;
 };
@@ -169,6 +176,12 @@ function noteLine(note: SleepNote): string {
   return `- заметка ${note.id}, ${kind}, ${author}: ${note.text}`;
 }
 
+function forgetLine(forget: SleepForget): string {
+  return forget.admin || forget.authorId === undefined
+    ? `- ${forget.text}`
+    : `- ${forget.text} (только о ${forget.authorName}, id ${forget.authorId})`;
+}
+
 export function buildSleepPrompt(input: SleepInput): string {
   const sections = [SLEEP_RULES, `[РАЗГОВОР]\n${input.transcript}`];
   if (input.people.length) {
@@ -182,9 +195,7 @@ export function buildSleepPrompt(input: SleepInput): string {
     sections.push(`[ЗАМЕТКИ]\n${input.notes.map(noteLine).join("\n")}`);
   }
   if (input.forgets.length) {
-    sections.push(
-      `[ЗАБЫТОЕ]\n${input.forgets.map((text) => `- ${text}`).join("\n")}`,
-    );
+    sections.push(`[ЗАБЫТОЕ]\n${input.forgets.map(forgetLine).join("\n")}`);
   }
 
   const task = ["Запиши в память эту часть разговора по правилам выше."];

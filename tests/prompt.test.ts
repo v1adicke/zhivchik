@@ -311,5 +311,7 @@ test("recall hears the message the target replies to", async () => {
 
 test("the sleep rules and the text protocol know how to forget", () => {
   expect(SLEEP_RULES).toContain("forgotten");
+  expect(SLEEP_RULES).toContain("и не записывай того, о чем просят забыть");
+  expect(SLEEP_RULES).toContain("только о");
   expect(buildTextProtocolPrompt([])).toContain("[[забыть:");
 });

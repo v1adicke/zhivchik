@@ -495,3 +495,36 @@ test("old digest versions go away with a forget", async () => {
   expect(digests).toEqual([{ text: "выжимка" }]);
   expect(getDigest(1)).toBe("выжимка");
 });
+
+test("a non-admin forget row is scoped to its author in the next prompt", async () => {
+  const { aboutSeven, aboutEight } = seedLore();
+  const note = addNote({
+    chatId: 1,
+    kind: "forget",
+    text: "вписка",
+    authorId: 7,
+  });
+  await night(
+    forgetting(note.id, { loreIds: [aboutSeven, aboutEight] }),
+    () => false,
+  );
+  rememberMessage(1, msg({ id: 70, fromId: 8, from: "Боря" }));
+  const scoped = mockSleep(emptySleepResult());
+  await sleepChat("1", {
+    model: scoped,
+    embed: fakeEmbed,
+    isAdmin: () => false,
+    force: true,
+  });
+  expect(promptText(scoped)).toMatch(/^- вписка \(только о .+, id 7\)$/m);
+
+  rememberMessage(1, msg({ id: 71, fromId: 8, from: "Боря" }));
+  const unscoped = mockSleep(emptySleepResult());
+  await sleepChat("1", {
+    model: unscoped,
+    embed: fakeEmbed,
+    isAdmin: (id) => id === 7,
+    force: true,
+  });
+  expect(promptText(unscoped)).toMatch(/^- вписка$/m);
+});
