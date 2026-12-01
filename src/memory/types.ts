@@ -49,11 +49,11 @@ export type LoreItem = {
 export type MemoryWrite = {
   episodes: Omit<Episode, "id" | "chatId">[];
   cardLines: {
-    add: Omit<CardLine, "id" | "chatId" | "until">[];
+    add: Omit<CardLine, "id" | "chatId">[];
     close: { id: number; reason: CloseReason }[];
   };
   lore: {
-    add: (Omit<LoreItem, "id" | "chatId" | "until" | "episodeId"> & {
+    add: (Omit<LoreItem, "id" | "chatId" | "episodeId"> & {
       episodeIndex?: number;
     })[];
     close: { id: number; reason: CloseReason }[];

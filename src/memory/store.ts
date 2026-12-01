@@ -324,8 +324,9 @@ export function writeSleep(
       const { id } = db
         .query(
           `INSERT INTO lore (chat_id, text, source, subject, kind, triggers,
-             since, sensitive, episode_id, message_ids, created_by)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+             since, until, closed_by, close_reason, sensitive, episode_id,
+             message_ids, created_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
         )
         .get(
           key,
@@ -335,6 +336,9 @@ export function writeSleep(
           item.kind,
           JSON.stringify(item.triggers),
           item.since,
+          item.until ?? null,
+          item.until ? sleepId : null,
+          item.until ? "outdated" : null,
           item.sensitive ? 1 : 0,
           episodeId,
           JSON.stringify(item.messageIds),
@@ -351,8 +355,9 @@ export function writeSleep(
     for (const line of write.cardLines.add) {
       db.run(
         `INSERT INTO people_lines (chat_id, person_id, text, norm, source, kind,
-           since, sensitive, message_ids, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           since, until, closed_by, close_reason, sensitive, message_ids,
+           created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           key,
           line.personId,
@@ -361,6 +366,9 @@ export function writeSleep(
           String(line.source),
           line.kind,
           line.since,
+          line.until ?? null,
+          line.until ? sleepId : null,
+          line.until ? "outdated" : null,
           line.sensitive ? 1 : 0,
           JSON.stringify(line.messageIds),
           sleepId,

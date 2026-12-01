@@ -1,8 +1,14 @@
+import { Database } from "bun:sqlite";
+import { existsSync } from "node:fs";
+import { initConfig } from "../config";
+import { applyImport } from "./import/apply";
+import { openMemoryDb } from "./db";
 import { resolveNamesChecked, type ExportName } from "./import/names";
 import { prepareImport, readTelegramExport } from "./import/prepare";
 
-const USAGE =
-  "Использование: bun run memory:import prepare <экспорт> <папка> [--bot-id N] [--tz 3] [--names <file.json>]";
+const USAGE = `Использование:
+  bun run memory:import prepare <экспорт> <папка> [--bot-id N] [--tz 3] [--names <file.json>]
+  bun run memory:import apply <экспорт> <папка> [--db <путь>]`;
 
 function flag(args: string[], name: string): string | undefined {
   const index = args.indexOf(name);
@@ -21,10 +27,9 @@ function positional(args: string[]): string[] {
   return values;
 }
 
-async function main(args: string[]): Promise<void> {
-  const [command, ...rest] = args;
+async function prepare(rest: string[]): Promise<void> {
   const [exportPath, outDir] = positional(rest);
-  if (command !== "prepare" || !exportPath || !outDir) {
+  if (!exportPath || !outDir) {
     throw new Error(USAGE);
   }
 
@@ -67,6 +72,63 @@ async function main(args: string[]): Promise<void> {
   console.log(
     `Готово: ${result.messages} сообщений, ${result.days} дней, ${result.files} файлов в ${outDir}`,
   );
+}
+
+/** Копия рабочей базы для пробы: VACUUM INTO берет и то, что лежит в WAL. */
+function copyDb(target: string): void {
+  const source = process.env.MEMORY_DB_FILE ?? "data/memory.db";
+  if (!existsSync(source)) {
+    throw new Error(`Рабочей базы ${source} нет, копировать нечего`);
+  }
+  const db = new Database(source);
+  try {
+    db.run("VACUUM INTO ?", [target]);
+  } finally {
+    db.close();
+  }
+}
+
+async function apply(rest: string[]): Promise<void> {
+  const [exportPath, folder] = positional(rest);
+  if (!exportPath || !folder) {
+    throw new Error(USAGE);
+  }
+  const token = process.env.TELEGRAM_API_KEY;
+  const botId = Number(token?.split(":")[0]);
+  if (!Number.isInteger(botId) || botId <= 0) {
+    throw new Error(
+      "Нужен TELEGRAM_API_KEY: из него берется id бота, чтобы отличить его сообщения.",
+    );
+  }
+
+  await initConfig();
+  const dbPath = flag(rest, "--db");
+  if (dbPath) {
+    if (!existsSync(dbPath)) {
+      copyDb(dbPath);
+      console.log(`Сделана копия рабочей базы: ${dbPath}`);
+    }
+    openMemoryDb(dbPath);
+  }
+
+  const result = await applyImport(exportPath, folder, {
+    botId,
+    log: console.log,
+  });
+  console.log(
+    `Готово: ${result.messages} сообщений, ${result.episodes} эпизодов, ${result.people} человек, ${result.lore} пунктов лора`,
+  );
+}
+
+async function main(args: string[]): Promise<void> {
+  const [command, ...rest] = args;
+  if (command === "prepare") {
+    return prepare(rest);
+  }
+  if (command === "apply") {
+    return apply(rest);
+  }
+  throw new Error(USAGE);
 }
 
 try {

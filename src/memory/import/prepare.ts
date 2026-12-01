@@ -1,5 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import type { SavedMessage } from "../../session";
 import { renderImportInstructions } from "../prompts";
 import { SLEEP_CHUNK_CHARS } from "../sleep";
 import { formatSleepTranscript, messageDay, splitByDays } from "../transcript";
@@ -23,6 +24,28 @@ export async function readTelegramExport(
   return parseTelegramExport(await Bun.file(path).json(), opts);
 }
 
+/** Подписывает сообщения экспорта настоящими именами и ярлыками пересылок. */
+export function signMessages(
+  parsed: ParsedExport,
+  names: Record<number, ExportName>,
+): SavedMessage[] {
+  const nameOf = (id: number) => names[id]?.name ?? unknownName(id);
+  const participantIds = new Set(parsed.participants.map((p) => p.id));
+  return parsed.messages.map((message) => {
+    const id = message.fromId;
+    const forwardedId = parsed.forwardedFromUser[message.id];
+    return {
+      ...message,
+      from: id === undefined ? message.from : nameOf(id),
+      username: id === undefined ? undefined : names[id]?.username,
+      forward:
+        forwardedId !== undefined && participantIds.has(forwardedId)
+          ? nameOf(forwardedId)
+          : message.forward,
+    };
+  });
+}
+
 export async function prepareImport(
   exportPath: string,
   outDir: string,
@@ -34,20 +57,7 @@ export async function prepareImport(
     (await readTelegramExport(exportPath, { botId: opts.botId }));
 
   const nameOf = (id: number) => opts.names[id]?.name ?? unknownName(id);
-  const participantIds = new Set(parsed.participants.map((p) => p.id));
-  const messages = parsed.messages.map((message) => {
-    const id = message.fromId;
-    const forwardedId = parsed.forwardedFromUser[message.id];
-    return {
-      ...message,
-      from: id === undefined ? message.from : nameOf(id),
-      username: id === undefined ? undefined : opts.names[id]?.username,
-      forward:
-        forwardedId !== undefined && participantIds.has(forwardedId)
-          ? nameOf(forwardedId)
-          : message.forward,
-    };
-  });
+  const messages = signMessages(parsed, opts.names);
 
   const pieces = splitByDays(messages, {
     tzOffsetHours,
