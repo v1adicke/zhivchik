@@ -1,19 +1,17 @@
 import { formatTranscriptLine } from "./ai/prompts";
 import {
   countMessages,
+  digestBlock,
   getParticipants,
   getRecentMessages,
   getReplyChain,
-  getResetMessageId,
-  pendingNotes,
-  searchArchive,
+  recallMemory,
   type ChatParticipant,
+  type MemoryBlock,
 } from "./memory";
 import type { SavedMessage } from "./session";
-import { searchTerms } from "./text-search";
 import {
   PARTICIPANTS_LIMIT,
-  RECALL_LIMIT,
   RECENT_TRANSCRIPT_LIMIT,
   REPLY_CHAIN_DEPTH,
   TRANSCRIPT_CHAR_BUDGET,
@@ -26,14 +24,11 @@ export type ChatContext = {
   transcript: SavedMessage[];
   /** Сообщение, на которое нужно ответить. */
   target?: SavedMessage;
-  /** Старые сообщения из архива, релевантные текущему вопросу. */
-  recalled: SavedMessage[];
   /** Кто вообще есть в этом чате. */
   participants: ChatParticipant[];
-  /** Долгосрочные факты. */
-  facts: string[];
   /** Сколько всего сообщений в архиве чата. */
   totalMessages: number;
+  memory?: MemoryBlock;
 };
 
 /**
@@ -64,17 +59,49 @@ function applyCharBudget(
   return result;
 }
 
+const RECALL_RECENT = 3;
+
+function messageText(message: SavedMessage): string {
+  return [message.text, message.media].filter(Boolean).join(" ");
+}
+
+/** Последние реплики и родитель target: без них «а ты что думаешь?» ни о чем. */
+function recentTexts(
+  transcript: SavedMessage[],
+  targetMessageId: number,
+): string[] {
+  const target = transcript.find((message) => message.id === targetMessageId);
+  const picked = transcript
+    .filter((message) => message.id !== targetMessageId)
+    .slice(-RECALL_RECENT);
+  const parent = transcript.find(
+    (message) => message.id === target?.replyToMessageId,
+  );
+  if (parent && !picked.includes(parent)) {
+    picked.unshift(parent);
+  }
+  return picked.map(messageText).filter(Boolean);
+}
+
 export async function buildChatContext({
   chatId,
   targetMessageId,
   query,
+  chatType,
+  speakerId,
+  addresseeId,
+  mode,
   recentLimit = RECENT_TRANSCRIPT_LIMIT,
   charBudget = TRANSCRIPT_CHAR_BUDGET,
-  recallLimit = RECALL_LIMIT,
 }: {
   chatId: number | string;
   targetMessageId: number;
   query: string;
+  chatType?: string;
+  speakerId?: number;
+  addresseeId?: number;
+  /** Незваному стикеру хватает выжимки: старые истории на «смешно сейчас» не влияют. */
+  mode: "reply" | "unprompted";
   /**
    * Пределы контекста. По умолчанию — полный, для развёрнутого ответа.
    * Незваный стикер просит куда меньше: там решается «смешно или нет»
@@ -82,8 +109,6 @@ export async function buildChatContext({
    */
   recentLimit?: number;
   charBudget?: number;
-  /** 0 — не искать по архиву вовсе. */
-  recallLimit?: number;
 }): Promise<ChatContext> {
   const chain = getReplyChain(chatId, targetMessageId, REPLY_CHAIN_DEPTH);
   const recent = getRecentMessages(chatId, recentLimit);
@@ -102,25 +127,25 @@ export async function buildChatContext({
     charBudget,
   );
 
-  const inTranscript = new Set(transcript.map((message) => message.id));
-  const terms = searchTerms(query);
-  const recalled =
-    recallLimit > 0 && terms.length > 0
-      ? searchArchive(chatId, terms, {
-          afterId: getResetMessageId(chatId),
-          exclude: inTranscript,
-          limit: recallLimit,
-        })
-      : [];
+  const memory =
+    mode === "unprompted"
+      ? digestBlock(chatId)
+      : await recallMemory({
+          chatId,
+          chatType,
+          speakerId,
+          addresseeId,
+          text: query,
+          recent: recentTexts(transcript, targetMessageId),
+          transcriptIds: new Set(transcript.map((message) => message.id)),
+          now: new Date(),
+        });
 
   return {
     transcript,
     target: byId.get(targetMessageId),
-    recalled,
     participants: getParticipants(chatId, PARTICIPANTS_LIMIT),
-    facts: pendingNotes(chatId)
-      .filter((note) => note.kind === "remember")
-      .map((note) => note.text),
     totalMessages: countMessages(chatId),
+    memory,
   };
 }

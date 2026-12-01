@@ -151,3 +151,14 @@ export function personName(chatId: number | string, personId: number): string {
     .get(String(chatId), personId) as { alias: string } | null;
   return row?.alias ?? String(personId);
 }
+
+/** Все известные имена и прозвища человека, чтобы искать его по любому из них. */
+export function personAliases(
+  chatId: number | string,
+  personId: number,
+): string[] {
+  const rows = getMemoryDb()
+    .query("SELECT alias FROM aliases WHERE chat_id = ? AND person_id = ?")
+    .all(String(chatId), personId) as { alias: string }[];
+  return rows.map((row) => row.alias);
+}

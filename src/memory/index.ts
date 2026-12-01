@@ -17,7 +17,24 @@ export {
 } from "./archive";
 export { addNote, clearPendingNotes, pendingNotes, type Note } from "./notes";
 export { migrateJsonMemory } from "./migrate-json";
-export { resolvePeople, personName, seedTelegramAliases } from "./people";
+export {
+  personAliases,
+  personName,
+  resolvePeople,
+  seedTelegramAliases,
+} from "./people";
+export { localDay, parseDateRange } from "./dates";
+export { MEMORY_RULES, renderMemoryBlock } from "./prompts";
+export {
+  RECALL_TUNING,
+  detectMentions,
+  digestBlock,
+  recallMemory,
+  recordMentions,
+  type MemoryBlock,
+  type MemoryItem,
+  type RecallInput,
+} from "./recall";
 export {
   activeCard,
   clearDerived,
@@ -43,6 +60,7 @@ export {
   embedMissing,
   embedQuery,
   fitVector,
+  hasVectors,
   searchVectors,
   type EmbedFn,
 } from "./vectors";

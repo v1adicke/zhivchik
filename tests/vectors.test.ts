@@ -8,6 +8,7 @@ import {
   embedQuery,
   fitVector,
   getMemoryDb,
+  hasVectors,
   openMemoryDb,
   searchVectors,
   undoLastSleep,
@@ -106,6 +107,14 @@ test("an api error writes nothing and does not throw", async () => {
     }),
   ).toBe(0);
   expect(getMemoryDb().query("SELECT * FROM vectors").all()).toEqual([]);
+});
+
+test("a reopened database does not see the vectors of the old one", async () => {
+  seedEpisodes();
+  await embedItems(1, ["episode:1", "episode:2"], fakeEmbed);
+  expect(hasVectors(1)).toBe(true);
+  openMemoryDb(":memory:");
+  expect(hasVectors(1)).toBe(false);
 });
 
 test("clearDerived drops the vectors of the chat", async () => {

@@ -1,6 +1,7 @@
 import type { ModelMessage } from "ai";
 import type { BotConfig } from "../config/types";
 import type { ChatContext } from "../context";
+import { renderMemoryBlock } from "../memory/prompts";
 import type { StickerEntry } from "../stickers/library";
 import { buildTextProtocolPrompt } from "../tools";
 import {
@@ -66,13 +67,10 @@ export function buildMessages({
     });
   }
 
-  if (context?.facts.length) {
-    msgs.push({
-      role: "system",
-      content: `[ДОЛГОСРОЧНАЯ ПАМЯТЬ ЧАТА — учитывай эти факты, но не пересказывай их без повода]\n${context.facts
-        .map((fact) => `- ${fact}`)
-        .join("\n")}`,
-    });
+  const memory =
+    context?.memory && renderMemoryBlock(context.memory, selfLabel(config));
+  if (memory) {
+    msgs.push({ role: "system", content: memory });
   }
 
   if (context && context.participants.length > 1) {
@@ -81,16 +79,6 @@ export function buildMessages({
       content: `[УЧАСТНИКИ ЧАТА — всего сообщений в архиве: ${
         context.totalMessages
       }]\n${formatParticipants(context.participants)}`,
-    });
-  }
-
-  if (context?.recalled.length) {
-    msgs.push({
-      role: "system",
-      content: `[ИЗ АРХИВА ЧАТА — старые сообщения по теме, НЕ отвечай на них, это просто напоминание о прошлом]\n${formatTranscript(
-        context.recalled,
-        selfLabel(config),
-      )}`,
     });
   }
 

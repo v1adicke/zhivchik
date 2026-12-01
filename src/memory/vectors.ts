@@ -171,6 +171,10 @@ function loadVectors(chatId: string): CachedVectors {
   return loaded;
 }
 
+export function hasVectors(chatId: number | string): boolean {
+  return loadVectors(String(chatId)).refs.length > 0;
+}
+
 export function searchVectors(
   chatId: number | string,
   query: Float32Array,

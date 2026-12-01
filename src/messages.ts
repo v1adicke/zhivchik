@@ -3,7 +3,7 @@ import { askChatStream } from "./ai/chat";
 import { describeImage } from "./ai/describe-image";
 import { supportsVision } from "./ai/model-registry";
 import { buildChatContext } from "./context";
-import { rememberMessage, resetChatContext } from "./memory";
+import { recordMentions, rememberMessage, resetChatContext } from "./memory";
 import { getConfig } from "./config";
 import { findRefusal, formatRefusal } from "./refusal";
 import { getSessionModelId, toSavedMessage } from "./session";
@@ -279,6 +279,13 @@ export async function handleMessage(ctx: MyContext): Promise<void> {
         chatId: ctx.chat.id,
         targetMessageId: userMessage.message_id,
         query: userMessageText,
+        chatType: ctx.chat.type,
+        speakerId: userMessage.from?.id,
+        addresseeId:
+          repliedMessage?.from?.id === ctx.me.id
+            ? undefined
+            : repliedMessage?.from?.id,
+        mode: "reply",
       }),
       selectStickerCandidates({
         query: userMessageText,
@@ -405,6 +412,9 @@ export async function handleMessage(ctx: MyContext): Promise<void> {
         ctx.chat.id,
         toSavedMessage(msg, { botId: ctx.me.id, isFromMe: true }),
       );
+    }
+    if (context.memory && sent.length > 0) {
+      recordMentions(ctx.chat.id, context.memory, fullText, new Date());
     }
 
     // Стикер идёт последним: порядок задаётся здесь, а не тем, на каком

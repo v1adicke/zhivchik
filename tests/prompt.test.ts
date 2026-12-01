@@ -1,12 +1,24 @@
 import { expect, test } from "bun:test";
+import { buildMessages } from "../src/ai/prompt";
 import {
   buildSystemPrompt,
   formatTranscriptLine,
   timezoneLabel,
 } from "../src/ai/prompts";
 import { setConfig } from "../src/config";
+import { buildChatContext, type ChatContext } from "../src/context";
+import {
+  closeMemoryDb,
+  digestBlock,
+  openMemoryDb,
+  rememberMessage,
+  writeSleep,
+  type MemoryBlock,
+} from "../src/memory";
+import { MEMORY_RULES } from "../src/memory/prompts";
 import { getSessionModelId, initial } from "../src/session";
 import { testConfig } from "./helpers";
+import { meta, msg, sampleWrite, writeWithEpisodes } from "./memory-helpers";
 
 const base = {
   userName: "Вася",
@@ -147,4 +159,151 @@ test("a new chat follows the current default model", () => {
   expect(session.modelId).toBeUndefined();
   setConfig(testConfig({ defaultModel: "glm-5.2" }));
   expect(getSessionModelId(session)).toBe("glm-5.2");
+});
+
+function memory(partial: Partial<MemoryBlock> = {}): MemoryBlock {
+  return {
+    digest: "выжимка чата",
+    cards: [{ name: "Федя", lines: ["держит фикус на окне"] }],
+    items: [
+      {
+        ref: "episode:1",
+        date: "2026-05-03",
+        text: "лепили пельмени",
+        reason: "слово «пельмени»",
+        quotes: ["Федя: тесто уже готово"],
+        triggers: ["пельмени"],
+      },
+    ],
+    today: [msg({ id: 40, text: "шашлык в субботу" })],
+    remember: ["Федя: у меня новый номер"],
+    forget: [],
+    injected: ["episode:1"],
+    ...partial,
+  };
+}
+
+function contents(context?: ChatContext): string[] {
+  return buildMessages({
+    config: testConfig(),
+    userName: "Вася",
+    userMessage: "привет",
+    context,
+    tools: true,
+  }).map((message) =>
+    typeof message.content === "string" ? message.content : "",
+  );
+}
+
+function chatContext(partial: Partial<ChatContext> = {}): ChatContext {
+  return {
+    transcript: [msg({ id: 50, text: "привет" })],
+    participants: [],
+    totalMessages: 1,
+    ...partial,
+  };
+}
+
+test("the memory block goes before the transcript with the digest first", () => {
+  setConfig(testConfig());
+  const all = contents(chatContext({ memory: memory() }));
+  const memoryAt = all.findIndex((text) => text.includes(MEMORY_RULES));
+  const transcriptAt = all.findIndex((text) =>
+    text.startsWith("[ТРАНСКРИПТ ЧАТА"),
+  );
+  expect(memoryAt).toBeGreaterThan(0);
+  expect(memoryAt).toBeLessThan(transcriptAt);
+
+  const block = all[memoryAt]!;
+  const order = [
+    "выжимка чата",
+    "Люди в разговоре",
+    "держит фикус на окне",
+    "Может пригодиться",
+    "Федя: тесто уже готово",
+    "Раньше сегодня",
+    "шашлык в субботу",
+    "у меня новый номер",
+  ].map((part) => block.indexOf(part));
+  expect(order.every((at) => at > -1)).toBe(true);
+  expect([...order].sort((a, b) => a - b)).toEqual(order);
+});
+
+test("no memory, no block, and the old headers are gone", () => {
+  setConfig(testConfig());
+  const empty = memory({
+    digest: undefined,
+    cards: [],
+    items: [],
+    today: [],
+    remember: [],
+    injected: [],
+  });
+  for (const context of [chatContext(), chatContext({ memory: empty })]) {
+    expect(contents(context).join("\n")).not.toContain(MEMORY_RULES);
+  }
+  const all = contents(chatContext({ memory: memory() })).join("\n");
+  expect(all).not.toContain("[ДОЛГОСРОЧНАЯ ПАМЯТЬ ЧАТА");
+  expect(all).not.toContain("[ИЗ АРХИВА ЧАТА");
+});
+
+test("the unprompted mode gets the digest only", async () => {
+  setConfig(testConfig());
+  openMemoryDb(":memory:");
+  try {
+    rememberMessage(
+      1,
+      msg({ id: 1, fromId: 7, from: "Федя", text: "опять пельмени" }),
+    );
+    writeSleep(1, sampleWrite(), meta());
+    const ask = {
+      chatId: 1,
+      targetMessageId: 1,
+      query: "пельмени",
+      speakerId: 7,
+    };
+
+    const unprompted = await buildChatContext({ ...ask, mode: "unprompted" });
+    expect(unprompted.memory).toEqual(digestBlock(1));
+    const block = contents(unprompted).find((text) =>
+      text.includes(MEMORY_RULES),
+    )!;
+    expect(block).toContain("выжимка");
+    expect(block).not.toContain("Люди в разговоре");
+    expect(block).not.toContain("Может пригодиться");
+
+    const reply = await buildChatContext({ ...ask, mode: "reply" });
+    expect(reply.memory!.cards.map((card) => card.name)).toEqual(["Федя"]);
+    expect(reply.memory!.items).toHaveLength(1);
+  } finally {
+    closeMemoryDb();
+  }
+});
+
+test("recall hears the message the target replies to", async () => {
+  setConfig(testConfig());
+  openMemoryDb(":memory:");
+  try {
+    writeSleep(
+      1,
+      writeWithEpisodes([{ tags: ["шашлык"], text: "жарили шашлык" }]),
+      meta(),
+    );
+    rememberMessage(1, msg({ id: 1, text: "кто везет шашлык?" }));
+    for (let id = 2; id <= 5; id++) {
+      rememberMessage(1, msg({ id }));
+    }
+    rememberMessage(1, msg({ id: 6, text: "я", replyToMessageId: 1 }));
+    const context = await buildChatContext({
+      chatId: 1,
+      targetMessageId: 6,
+      query: "я",
+      mode: "reply",
+    });
+    expect(context.memory!.items.map((item) => item.text)).toEqual([
+      "жарили шашлык",
+    ]);
+  } finally {
+    closeMemoryDb();
+  }
 });

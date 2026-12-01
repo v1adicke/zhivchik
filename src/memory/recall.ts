@@ -1,0 +1,473 @@
+import { getConfig } from "../config";
+import type { SavedMessage } from "../session";
+import { indexTerms, normalizeText, searchTerms } from "../text-search";
+import { getResetMessageId, searchArchive } from "./archive";
+import { findDateRange, localDay } from "./dates";
+import { getMemoryDb } from "./db";
+import { pendingNotes } from "./notes";
+import { personAliases, personName, resolvePeople } from "./people";
+import { renderMemoryBlock } from "./prompts";
+import {
+  activeCard,
+  getDigest,
+  getEpisode,
+  getLoreItem,
+  lastSleptMessageId,
+  searchEpisodes,
+  searchLore,
+} from "./store";
+import type { Episode, LoreItem, Subject } from "./types";
+import { embedQuery, hasVectors, searchVectors, type EmbedFn } from "./vectors";
+
+export const RECALL_TUNING = {
+  maxItems: 3,
+  maxCards: 4,
+  cooldownHours: 24,
+  todayLimit: 3,
+  rrfK: 60,
+  minVectorScore: 0.5,
+  blockCharBudget: 10_000,
+};
+
+const CARD_LINES = 12;
+const CANDIDATES = 20;
+const QUOTES = 3;
+const LORE_IMPORTANCE = 3;
+const DAY_MS = 86_400_000;
+const EXPLICIT_RECALL =
+  /помнишь|помните|в тот раз|когда мы|было же|напомни|вспомни/;
+
+export type MemoryItem = {
+  ref: string;
+  date: string;
+  text: string;
+  reason: string;
+  quotes: string[];
+  /** Теги эпизода или триггеры лора: по ним видно, что бот это произнес. */
+  triggers: string[];
+};
+
+export type MemoryBlock = {
+  digest?: string;
+  cards: { name: string; lines: string[] }[];
+  items: MemoryItem[];
+  today: SavedMessage[];
+  remember: string[];
+  forget: string[];
+  injected: string[];
+};
+
+export type RecallInput = {
+  chatId: number | string;
+  chatType?: string;
+  speakerId?: number;
+  addresseeId?: number;
+  text: string;
+  recent: string[];
+  transcriptIds: Set<number>;
+  now: Date;
+};
+
+type Entry = {
+  ref: string;
+  /** Пункты одного эпизода делят группу: в блок попадает только один. */
+  group: string;
+  date: string;
+  text: string;
+  triggers: string[];
+  people: number[];
+  importance: number;
+  sensitive: boolean;
+  subject?: Subject;
+  episode?: Episode;
+};
+
+type Candidate = {
+  entry: Entry;
+  rrf: number;
+  fts: boolean;
+  vectorScore: number;
+};
+
+type Hit = { entry: Entry; score: number };
+type Scored = { entry: Entry; reason: string; score: number };
+
+function fromEpisode(episode: Episode): Entry {
+  const ref = `episode:${episode.id}`;
+  return {
+    ref,
+    group: ref,
+    date: episode.date,
+    text: episode.text,
+    triggers: episode.tags,
+    people: episode.participants,
+    importance: episode.importance,
+    sensitive: episode.sensitive,
+    episode,
+  };
+}
+
+function fromLore(item: LoreItem): Entry {
+  const ref = `lore:${item.id}`;
+  return {
+    ref,
+    group: item.episodeId === undefined ? ref : `episode:${item.episodeId}`,
+    date: item.since,
+    text: item.text,
+    triggers: item.triggers,
+    people: [item.subject, item.source].filter(
+      (id): id is number => typeof id === "number",
+    ),
+    importance: LORE_IMPORTANCE,
+    sensitive: item.sensitive,
+    subject: item.subject,
+  };
+}
+
+/** Вектор мог пережить запись, к которой относится: такие попадания не годятся. */
+function liveEntry(chatId: string, ref: string): Entry | undefined {
+  const [kind, rawId] = ref.split(":");
+  const id = Number(rawId);
+  if (kind === "episode") {
+    const episode = getEpisode(id);
+    return episode?.chatId === chatId ? fromEpisode(episode) : undefined;
+  }
+  if (kind === "lore") {
+    const item = getLoreItem(id);
+    return item?.chatId === chatId && item.until === undefined
+      ? fromLore(item)
+      : undefined;
+  }
+  return undefined;
+}
+
+function inRange(
+  date: string,
+  days: { fromDay: string; toDay: string } | undefined,
+): boolean {
+  return !days || (date >= days.fromDay && date <= days.toDay);
+}
+
+function hasPhrase(stems: Set<string>, phrase: string): boolean {
+  const parts = indexTerms(phrase).split(" ").filter(Boolean);
+  return parts.length > 0 && parts.every((part) => stems.has(part));
+}
+
+/** Одинаковые оценки делят место, иначе при равенстве решал бы порядок выдачи. */
+function addRanked(
+  candidates: Map<string, Candidate>,
+  hits: Hit[],
+  mark: (candidate: Candidate, score: number) => void,
+): void {
+  let place = 0;
+  hits.forEach((hit, index) => {
+    if (index === 0 || hit.score !== hits[index - 1]!.score) {
+      place = index + 1;
+    }
+    const candidate = candidates.get(hit.entry.ref) ?? {
+      entry: hit.entry,
+      rrf: 0,
+      fts: false,
+      vectorScore: 0,
+    };
+    candidate.rrf += 1 / (RECALL_TUNING.rrfK + place);
+    mark(candidate, hit.score);
+    candidates.set(hit.entry.ref, candidate);
+  });
+}
+
+function allowed(entry: Entry, input: RecallInput): boolean {
+  if (!entry.sensitive) {
+    return true;
+  }
+  return entry.episode
+    ? input.chatType === "private"
+    : entry.subject === input.speakerId;
+}
+
+function mentionedSince(chatId: string, since: number): Set<string> {
+  const rows = getMemoryDb()
+    .query("SELECT ref FROM mentions WHERE chat_id = ? AND at > ?")
+    .all(chatId, since) as { ref: string }[];
+  return new Set(rows.map((row) => row.ref));
+}
+
+function episodeQuotes(
+  chatId: string,
+  episode: Episode,
+  terms: string[],
+  exclude: Set<number>,
+): string[] {
+  const found = terms.length
+    ? searchArchive(chatId, terms, {
+        fromId: episode.firstMessageId,
+        toId: episode.lastMessageId,
+        exclude,
+        limit: QUOTES,
+      })
+    : [];
+  if (found.length) {
+    return found.map(
+      (message) =>
+        `${message.from}: ${[message.media, message.text].filter(Boolean).join(" ")}`,
+    );
+  }
+  return episode.quotes.slice(0, QUOTES).map((quote) => quote.text);
+}
+
+function cardsFor(
+  chatId: string,
+  input: RecallInput,
+  named: number[],
+): MemoryBlock["cards"] {
+  const ids = new Set(
+    [input.speakerId, input.addresseeId, ...named].filter(
+      (id): id is number => id !== undefined,
+    ),
+  );
+  const cards: MemoryBlock["cards"] = [];
+  for (const id of ids) {
+    if (cards.length >= RECALL_TUNING.maxCards) {
+      break;
+    }
+    const lines = activeCard(chatId, id)
+      .filter((line) => !line.sensitive || id === input.speakerId)
+      .slice(-CARD_LINES)
+      .map((line) => line.text);
+    if (lines.length) {
+      cards.push({ name: personName(chatId, id), lines });
+    }
+  }
+  return cards;
+}
+
+/** Лучшие по оценке, не больше одного на эпизод; при равенстве тот, чьих людей еще нет. */
+function pickItems(sorted: Scored[]): Scored[] {
+  const chosen: Scored[] = [];
+  const groups = new Set<string>();
+  const covered = new Set<number>();
+  let pool = sorted;
+  while (chosen.length < RECALL_TUNING.maxItems) {
+    pool = pool.filter((c) => !groups.has(c.entry.group));
+    const top = pool[0];
+    if (!top) {
+      break;
+    }
+    const pick =
+      pool.find(
+        (c) =>
+          c.score === top.score &&
+          !c.entry.people.some((id) => covered.has(id)),
+      ) ?? top;
+    chosen.push(pick);
+    groups.add(pick.entry.group);
+    pick.entry.people.forEach((id) => covered.add(id));
+    pool = pool.filter((c) => c !== pick);
+  }
+  return chosen;
+}
+
+export async function recallMemory(
+  input: RecallInput,
+  opts: { embed?: EmbedFn; channels?: { fts: boolean; vector: boolean } } = {},
+): Promise<MemoryBlock> {
+  const key = String(input.chatId);
+  const channels = opts.channels ?? { fts: true, vector: true };
+  const tz = getConfig().timezoneOffsetHours;
+
+  const vectorQuery =
+    channels.vector && hasVectors(key)
+      ? embedQuery([input.text, ...input.recent].join("\n"), {
+          embed: opts.embed,
+        })
+      : Promise.resolve(undefined);
+
+  const normalized = normalizeText(input.text);
+  const named = resolvePeople(key, input.text);
+  const explicit = EXPLICIT_RECALL.test(normalized);
+  const dates = findDateRange(input.text, input.now, tz);
+  const days = dates && {
+    fromDay: localDay(dates.from, tz),
+    toDay: localDay(dates.to, tz),
+  };
+  const terms = searchTerms(
+    [
+      dates ? normalized.replace(dates.phrase, " ") : normalized,
+      ...input.recent,
+      ...named.flatMap((id) => personAliases(key, id)),
+    ].join(" "),
+  );
+
+  const candidates = new Map<string, Candidate>();
+  if (channels.fts && terms.length) {
+    const episodes = searchEpisodes(key, terms, {
+      ...days,
+      limit: CANDIDATES,
+    }).map(({ episode, rank }) => ({
+      entry: fromEpisode(episode),
+      score: rank,
+    }));
+    const lore = searchLore(key, terms, { limit: CANDIDATES })
+      .map(({ item, rank }) => ({ entry: fromLore(item), score: rank }))
+      .filter((hit) => inRange(hit.entry.date, days));
+    for (const hits of [episodes, lore]) {
+      addRanked(candidates, hits, (candidate) => {
+        candidate.fts = true;
+      });
+    }
+  }
+
+  const vector = await vectorQuery;
+  if (vector) {
+    const hits = searchVectors(key, vector, CANDIDATES).flatMap((hit) => {
+      const entry = liveEntry(key, hit.ref);
+      return entry && inRange(entry.date, days)
+        ? [{ entry, score: hit.score }]
+        : [];
+    });
+    addRanked(candidates, hits, (candidate, score) => {
+      candidate.vectorScore = Math.max(candidate.vectorScore, score);
+    });
+  }
+
+  const textStems = new Set(indexTerms(input.text).split(" "));
+  const reasonFor = ({ entry, fts, vectorScore }: Candidate) => {
+    const trigger = entry.triggers.find((t) => hasPhrase(textStems, t));
+    if (trigger) {
+      return `слово «${trigger}»`;
+    }
+    const person = entry.people.find((id) => named.includes(id));
+    if (person !== undefined) {
+      return `упомянут ${personName(key, person)}`;
+    }
+    if (fts) {
+      return "похожие слова в разговоре";
+    }
+    if (explicit && vectorScore >= RECALL_TUNING.minVectorScore) {
+      return "просьба вспомнить";
+    }
+    return undefined;
+  };
+
+  const mentioned = mentionedSince(
+    key,
+    input.now.getTime() - RECALL_TUNING.cooldownHours * 3_600_000,
+  );
+  const today = Date.parse(localDay(input.now, tz));
+  const passed: Scored[] = [...candidates.values()]
+    .filter((c) => !mentioned.has(c.entry.ref) && allowed(c.entry, input))
+    .flatMap((candidate) => {
+      const reason = reasonFor(candidate);
+      if (!reason) {
+        return [];
+      }
+      const ageDays = Math.max(
+        0,
+        (today - Date.parse(candidate.entry.date)) / DAY_MS,
+      );
+      const score =
+        candidate.rrf *
+        (0.6 + 0.1 * candidate.entry.importance) *
+        (0.5 + 0.5 * Math.exp(-ageDays / 180));
+      return [{ entry: candidate.entry, reason, score }];
+    })
+    .sort((a, b) => b.score - a.score);
+
+  const chosen = pickItems(passed);
+  const best = chosen.find((c) => c.entry.episode)?.entry.episode;
+  const items = chosen.map(({ entry, reason }) => ({
+    ref: entry.ref,
+    date: entry.date,
+    text: entry.text,
+    reason,
+    quotes:
+      entry.episode && entry.episode === best
+        ? episodeQuotes(key, best, terms, input.transcriptIds)
+        : [],
+    triggers: entry.triggers,
+  }));
+
+  const sleptUntil = Math.max(
+    lastSleptMessageId(key) ?? -1,
+    getResetMessageId(key) ?? -1,
+  );
+  const notes = pendingNotes(key);
+  const block: MemoryBlock = {
+    digest: getDigest(key),
+    cards: cardsFor(key, input, named),
+    items,
+    today: terms.length
+      ? searchArchive(key, terms, {
+          afterId: sleptUntil,
+          exclude: input.transcriptIds,
+          limit: RECALL_TUNING.todayLimit,
+        })
+      : [],
+    remember: notes
+      .filter((note) => note.kind === "remember")
+      .map((note) =>
+        note.authorId === undefined
+          ? note.text
+          : `${personName(key, note.authorId)}: ${note.text}`,
+      ),
+    forget: notes
+      .filter((note) => note.kind === "forget")
+      .map((note) => note.text),
+    injected: [],
+  };
+
+  const size = () => renderMemoryBlock(block, "")?.length ?? 0;
+  while (block.today.length && size() > RECALL_TUNING.blockCharBudget) {
+    block.today.shift();
+  }
+  while (block.items.length && size() > RECALL_TUNING.blockCharBudget) {
+    block.items.pop();
+  }
+  block.injected = block.items.map((item) => item.ref);
+  return block;
+}
+
+/** Незваному режиму память нужна только как общий фон. */
+export function digestBlock(chatId: number | string): MemoryBlock {
+  return {
+    digest: getDigest(chatId),
+    cards: [],
+    items: [],
+    today: [],
+    remember: [],
+    forget: [],
+    injected: [],
+  };
+}
+
+export function detectMentions(
+  block: MemoryBlock,
+  replyText: string,
+): string[] {
+  const stems = new Set(indexTerms(replyText).split(" "));
+  return block.items
+    .filter(
+      (item) =>
+        item.triggers.some((trigger) => hasPhrase(stems, trigger)) ||
+        item.quotes.some((quote) => {
+          const terms = searchTerms(quote);
+          const hits = terms.filter((term) => stems.has(term)).length;
+          return terms.length >= 2 && hits * 2 >= terms.length;
+        }),
+    )
+    .map((item) => item.ref);
+}
+
+export function recordMentions(
+  chatId: number | string,
+  block: MemoryBlock,
+  replyText: string,
+  at: Date,
+): void {
+  const insert = getMemoryDb().query(
+    "INSERT INTO mentions (chat_id, ref, at) VALUES (?, ?, ?)",
+  );
+  for (const ref of detectMentions(block, replyText)) {
+    insert.run(String(chatId), ref, at.getTime());
+  }
+}

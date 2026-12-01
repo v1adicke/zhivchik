@@ -80,12 +80,11 @@ async function tryButtIn(ctx: MyContext): Promise<void> {
       chatId: chat.id,
       targetMessageId: message.message_id,
       query: userMessageText,
+      mode: "unprompted",
       // Столько же, сколько видел классификатор: он на этом объёме уже
-      // решил, что момент стоит стикера. Поиск по архиву тут выключен —
-      // старые сообщения по теме на «смешно сейчас» не влияют.
+      // решил, что момент стоит стикера.
       recentLimit: UNPROMPTED_TRANSCRIPT_LIMIT,
       charBudget: UNPROMPTED_TRANSCRIPT_CHAR_BUDGET,
-      recallLimit: 0,
     }),
     selectStickerCandidates({
       query: userMessageText,

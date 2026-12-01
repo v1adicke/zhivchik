@@ -13,8 +13,6 @@ export const RECENT_TRANSCRIPT_LIMIT = 60;
 export const REPLY_CHAIN_DEPTH = 30;
 /** Потолок размера транскрипта в символах. */
 export const TRANSCRIPT_CHAR_BUDGET = 14000;
-/** Сколько старых сообщений подтягиваем из архива по релевантности. */
-export const RECALL_LIMIT = 6;
 /** Сколько участников чата перечисляем в промпте. */
 export const PARTICIPANTS_LIMIT = 25;
 /**
