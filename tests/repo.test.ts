@@ -120,6 +120,20 @@ test("only the root config and data folders are ignored", () => {
   expect(ignored("src/data/new.ts")).toBe(false);
 });
 
+test("release builds the image for amd64 and arm64", async () => {
+  const release = await workflow("release.yml");
+  const build = steps(release).find((step) =>
+    step.uses?.startsWith("docker/build-push-action"),
+  );
+  expect(String(build?.with?.platforms)).toContain("linux/amd64");
+  expect(String(build?.with?.platforms)).toContain("linux/arm64");
+  expect(
+    steps(release).some((step) =>
+      step.uses?.startsWith("docker/setup-qemu-action"),
+    ),
+  ).toBe(true);
+});
+
 test("the project has a license and a changelog", async () => {
   expect(await read("LICENSE")).toContain("MIT License");
   expect(await read("CHANGELOG.md")).toContain("## 1.0.0");
