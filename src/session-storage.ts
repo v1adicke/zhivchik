@@ -5,14 +5,14 @@ import type { SessionData } from "./session";
 
 type Sessions = Record<string, SessionData>;
 
-const sessionsPath = process.env.SESSIONS_FILE ?? "data/sessions.json";
+const sessionsPath = () => process.env.SESSIONS_FILE ?? "data/sessions.json";
 
 let loading: Promise<Sessions> | null = null;
 
 async function readSessions(): Promise<Sessions> {
   let raw: string;
   try {
-    raw = await readFile(sessionsPath, "utf8");
+    raw = await readFile(sessionsPath(), "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       return {};
@@ -28,12 +28,12 @@ async function readSessions(): Promise<Sessions> {
     return parsed as Sessions;
   } catch (error) {
     // битый файл откладываем, а не затираем первой же записью
-    const backupPath = `${sessionsPath}.${Date.now()}.broken`;
+    const backupPath = `${sessionsPath()}.${Date.now()}.broken`;
     console.error(
       `[session] sessions.json не разобрался, отложил в ${backupPath}:`,
       error,
     );
-    await rename(sessionsPath, backupPath).catch((renameError: unknown) => {
+    await rename(sessionsPath(), backupPath).catch((renameError: unknown) => {
       console.error("[session] отложить не вышло:", renameError);
     });
     return {};
@@ -74,7 +74,7 @@ async function saveSession(
 
   setSession(sessions, key, value);
   try {
-    await writeJsonFile(sessionsPath, sessions);
+    await writeJsonFile(sessionsPath(), sessions);
   } catch (error) {
     setSession(sessions, key, previous);
     throw error;

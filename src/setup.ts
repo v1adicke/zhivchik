@@ -398,6 +398,54 @@ function isPrivateAdmin(ctx: MyContext): boolean {
 }
 
 export function registerSetup(bot: Bot<MyContext>): void {
+  // раньше команд: любая команда отменяет ожидание ввода
+  bot.use(async (ctx, next) => {
+    if (!ctx.from || !ctx.chat || !ctx.msg) {
+      await next();
+      return;
+    }
+    if (ctx.msg.text?.startsWith("/")) {
+      pending.delete(ctx.from.id);
+      await next();
+      return;
+    }
+    const field = isAdmin(ctx.from)
+      ? takeSetupInput(ctx.from.id, ctx.chat.id, ctx.chat.type)
+      : undefined;
+    if (!field) {
+      await next();
+      return;
+    }
+
+    try {
+      const text =
+        field === "persona"
+          ? ((await readPersonaFile(ctx)) ?? ctx.msg.text ?? "")
+          : (ctx.msg.text ?? "");
+      const patch = MODEL_FIELDS.includes(field as ModelField)
+        ? await modelSetting(
+            field as ModelField,
+            text,
+            getConfig(),
+            getSettings(),
+          )
+        : parseSetupValue(field as TextField, text);
+      await updateSettings(patch);
+    } catch (error) {
+      const message =
+        error instanceof SetupError
+          ? error.message
+          : `Не удалось сохранить: ${error instanceof Error ? error.message : String(error)}`;
+      await ctx.reply(message);
+      return;
+    } finally {
+      if (field === "openrouterApiKey") {
+        await ctx.deleteMessage().catch(() => {});
+      }
+    }
+    await showMenu(ctx, "Сохранено.\n\n");
+  });
+
   bot.command("myid", async (ctx) => {
     await ctx.reply(`Твой Telegram id: ${ctx.from?.id ?? "неизвестен"}`);
   });
@@ -452,53 +500,6 @@ export function registerSetup(bot: Bot<MyContext>): void {
     startSetupInput(ctx.from.id, ctx.chat.id, field);
     await ctx.answerCallbackQuery();
     await ctx.reply(HINTS[field]);
-  });
-
-  bot.use(async (ctx, next) => {
-    if (!ctx.from || !ctx.chat || !ctx.msg) {
-      await next();
-      return;
-    }
-    if (ctx.msg.text?.startsWith("/")) {
-      pending.delete(ctx.from.id);
-      await next();
-      return;
-    }
-    const field = isAdmin(ctx.from)
-      ? takeSetupInput(ctx.from.id, ctx.chat.id, ctx.chat.type)
-      : undefined;
-    if (!field) {
-      await next();
-      return;
-    }
-
-    try {
-      const text =
-        field === "persona"
-          ? ((await readPersonaFile(ctx)) ?? ctx.msg.text ?? "")
-          : (ctx.msg.text ?? "");
-      const patch = MODEL_FIELDS.includes(field as ModelField)
-        ? await modelSetting(
-            field as ModelField,
-            text,
-            getConfig(),
-            getSettings(),
-          )
-        : parseSetupValue(field as TextField, text);
-      await updateSettings(patch);
-    } catch (error) {
-      const message =
-        error instanceof SetupError
-          ? error.message
-          : `Не удалось сохранить: ${error instanceof Error ? error.message : String(error)}`;
-      await ctx.reply(message);
-      return;
-    } finally {
-      if (field === "openrouterApiKey") {
-        await ctx.deleteMessage().catch(() => {});
-      }
-    }
-    await showMenu(ctx, "Сохранено.\n\n");
   });
 }
 

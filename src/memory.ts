@@ -30,7 +30,8 @@ type MemoryFile = {
   chats: Record<string, ChatMemory>;
 };
 
-const memoryPath = process.env.CHAT_MEMORY_FILE ?? "data/chat-memory.json";
+const memoryPath = () =>
+  process.env.CHAT_MEMORY_FILE ?? "data/chat-memory.json";
 
 /** Сколько сообщений на чат держим в архиве. */
 const MAX_STORED_MESSAGES = 5000;
@@ -81,7 +82,7 @@ function normalizeChatMemory(value: unknown): ChatMemory {
 
 async function readMemoryFile(): Promise<MemoryFile> {
   try {
-    const raw = await readFile(memoryPath, "utf8");
+    const raw = await readFile(memoryPath(), "utf8");
     const parsed = JSON.parse(raw) as Partial<MemoryFile>;
     const chats: Record<string, ChatMemory> = {};
     for (const [key, value] of Object.entries(parsed.chats ?? {})) {
@@ -114,7 +115,7 @@ async function loadMemory(): Promise<MemoryFile> {
 }
 
 async function writeMemoryFile(memory: MemoryFile): Promise<void> {
-  await writeJsonFile(memoryPath, memory);
+  await writeJsonFile(memoryPath(), memory);
 }
 
 function scheduleFlush(): void {

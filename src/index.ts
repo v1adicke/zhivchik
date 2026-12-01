@@ -1,7 +1,5 @@
 import "dotenv/config";
-import { Bot, session } from "grammy";
-import { autoRetry } from "@grammyjs/auto-retry";
-import { stream } from "@grammyjs/stream";
+import { Bot } from "grammy";
 
 import { initializeTelemetry, shutdownTelemetry } from "./telemetry";
 import {
@@ -14,23 +12,10 @@ import {
 import { parseAdminIds } from "./admin";
 import { ConfigError } from "./config/load";
 import { openRouterKey } from "./settings";
-import { flushMemory, rememberChatMeta, rememberMessage } from "./memory";
-import { initial, toSavedMessage } from "./session";
-import { fileSessionStorage } from "./session-storage";
+import { flushMemory } from "./memory";
 import type { MyContext } from "./types";
-import { settingsMenu } from "./menus/settings";
-import { botCommands, settingsCommand } from "./commands";
-import { handleMessage } from "./messages";
-import {
-  accessControl,
-  allowCommand,
-  autoReplyCommand,
-  denyCommand,
-  whitelistCommand,
-} from "./access";
-import { registerSetup, setupGate } from "./setup";
-import { unpromptedStickers } from "./unprompted";
-import { ingestMessageMedia } from "./media/ingest";
+import { botCommands } from "./commands";
+import { setupBot } from "./bot";
 import { resumeStickerDescriptions } from "./stickers/ingest";
 import { flushStickers } from "./stickers/library";
 
@@ -72,77 +57,7 @@ bot.catch((error) => {
   );
 });
 
-bot.api.config.use(autoRetry());
-bot.use(stream());
-bot.use(
-  session({
-    initial,
-    storage: fileSessionStorage,
-    getSessionKey: (ctx) =>
-      ctx.chat?.id !== undefined ? `chat:${ctx.chat.id}` : undefined,
-  }),
-);
-bot.use(settingsMenu);
-
-// Пишем в память ВСЁ, что видит бот, — до проверки доступа, иначе
-// в групповом чате из контекста выпадают все, кого нет в вайтлисте.
-bot.use(async (ctx, next) => {
-  const message = ctx.message ?? ctx.editedMessage;
-
-  if (message && ctx.chat) {
-    const botId = ctx.me.id;
-    const chatId = ctx.chat.id;
-
-    await rememberChatMeta({
-      chatId,
-      title: "title" in ctx.chat ? ctx.chat.title : undefined,
-      type: ctx.chat.type,
-    });
-
-    for (const target of [message.reply_to_message, message]) {
-      if (!target) {
-        continue;
-      }
-
-      const isNewMessage = await rememberMessage(
-        chatId,
-        toSavedMessage(target, { botId }),
-      );
-
-      // Вложения описываем vision-моделью и дописываем описание в архив, стикеры
-      // попутно копятся в библиотеку. Всё фоном: это горячий путь обработки
-      // сообщения, ждать здесь сетевые вызовы нельзя.
-      if (getConfig().features.mediaIngest) {
-        void ingestMessageMedia(ctx.api, chatId, target, {
-          isNewMessage,
-        }).catch((error: unknown) => {
-          console.error("[media] ингест не удался:", error);
-        });
-      }
-    }
-  }
-
-  await next();
-});
-
-registerSetup(bot);
-bot.use(setupGate());
-
-// Выше accessControl: влезать бот должен на реплики всех участников чата,
-// а не только тех, кто в вайтлисте пользователей. Ограничитель здесь свой —
-// вайтлист чатов через /autoreply.
-bot.use(unpromptedStickers());
-
-bot.use(accessControl());
-
-bot.command("allow", allowCommand);
-bot.command("deny", denyCommand);
-bot.command("whitelist", whitelistCommand);
-bot.command("autoreply", autoReplyCommand);
-bot.command("settings", settingsCommand);
-bot.use(botCommands);
-
-bot.on("message", handleMessage);
+setupBot(bot);
 
 await botCommands.setCommands(bot);
 
