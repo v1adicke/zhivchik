@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, expect, test } from "bun:test";
+import { beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
 import { join } from "node:path";
 import type { Update } from "grammy/types";
 import type { MyContext } from "../src/types";
@@ -41,6 +41,7 @@ const { emptySleepResult, emptyWrite, meta, mockSleep, sampleWrite, seedChat } =
 
 const CHAT = 5;
 const replies: string[] = [];
+let failingReply: RegExp | undefined;
 const bot = new Bot<MyContext>("123:abc", {
   botInfo: {
     id: 999,
@@ -81,6 +82,13 @@ const sayAs = (from: typeof admin, text: string) =>
 const say = (text: string) => sayAs(admin, text);
 const lastReply = () => replies.at(-1) ?? "";
 
+async function waitForReplies(count: number): Promise<void> {
+  for (let i = 0; i < 400 && replies.length < count; i++) {
+    await Bun.sleep(5);
+  }
+  expect(replies).toHaveLength(count);
+}
+
 function seedMemory(): void {
   seedChat(CHAT, 5);
   writeSleep(CHAT, sampleWrite(), meta({ fromMessageId: 1, toMessageId: 5 }));
@@ -92,7 +100,11 @@ beforeAll(async () => {
   await initConfig(dir, join(dir, "settings.json"));
   bot.api.config.use(async (_prev, method, payload) => {
     if (method === "sendMessage") {
-      replies.push((payload as { text: string }).text);
+      const { text } = payload as { text: string };
+      if (failingReply?.test(text)) {
+        throw new Error("telegram is down");
+      }
+      replies.push(text);
     }
     return {
       ok: true,
@@ -222,6 +234,8 @@ test("sleep and undosleep", async () => {
   seedChat(CHAT, 5);
   setSleepDeps({ model: mockSleep(emptySleepResult()) });
   await say("/sleep");
+  await waitForReplies(2);
+  expect(replies[0]).toBe("засыпаю");
   expect(lastReply()).toMatch(/^поспал: \d+ сообщений, 1000\/200 токенов$/);
   expect(getDigest(CHAT)).toBe("выжимка");
   await say("/undosleep");
@@ -229,6 +243,24 @@ test("sleep and undosleep", async () => {
   expect(lastSleep(CHAT)).toBeUndefined();
   await say("/undosleep");
   expect(lastReply()).toBe("откатывать нечего");
+});
+
+test("sleep answers at once and reports when it wakes up", async () => {
+  seedChat(CHAT, 5);
+  let wake = () => {};
+  const woken = new Promise<void>((resolve) => {
+    wake = resolve;
+  });
+  setSleepDeps({ model: mockSleep(emptySleepResult(), woken) });
+  const handled = await Promise.race([
+    say("/sleep").then(() => true),
+    Bun.sleep(300).then(() => false),
+  ]);
+  expect(handled).toBe(true);
+  expect(replies).toEqual(["засыпаю"]);
+  wake();
+  await waitForReplies(2);
+  expect(lastReply()).toMatch(/^поспал: /);
 });
 
 test("sleep and undosleep are for admins only", async () => {
@@ -243,9 +275,28 @@ test("sleep and undosleep are for admins only", async () => {
   expect(lastSleep(CHAT)).toBeDefined();
 });
 
+test("a reply that fails after the sleep is only logged", async () => {
+  seedChat(CHAT, 5);
+  setSleepDeps({ model: mockSleep(emptySleepResult()) });
+  const errors = spyOn(console, "error").mockImplementation(() => {});
+  failingReply = /^поспал/;
+  try {
+    await say("/sleep");
+    for (let i = 0; i < 400 && errors.mock.calls.length === 0; i++) {
+      await Bun.sleep(5);
+    }
+    expect(errors.mock.calls.flat().join(" ")).toContain("telegram is down");
+    expect(replies).toEqual(["засыпаю"]);
+  } finally {
+    failingReply = undefined;
+    errors.mockRestore();
+  }
+});
+
 test("a failed sleep points at the log", async () => {
   seedChat(CHAT, 5);
   setSleepDeps({ model: mockSleep("не json") });
   await say("/sleep");
+  await waitForReplies(2);
   expect(lastReply()).toBe("сон не удался, подробности в логе");
 });
