@@ -113,6 +113,25 @@ botCommands.command("memory", "Что я помню про этот чат", asy
   await replyInChunks(ctx, lines.join("\n"));
 });
 
+/** Сон идет минутами, а апдейты обрабатываются по одному: ждать его нельзя. */
+async function sleepAndReport(ctx: CommandContext<MyContext>): Promise<void> {
+  try {
+    const outcome = await sleepChat(String(ctx.chat.id), { force: true });
+    await ctx.reply(
+      outcome.status === "failed"
+        ? "сон не удался, подробности в логе"
+        : outcome.status === "skipped"
+          ? "спать нечего"
+          : `поспал: ${outcome.messages} сообщений, ${outcome.inputTokens}/${outcome.outputTokens} токенов`,
+    );
+  } catch (error) {
+    console.error(
+      `[memory] /sleep в чате ${ctx.chat.id}:`,
+      error instanceof Error ? error.message : error,
+    );
+  }
+}
+
 botCommands.command(
   "sleep",
   "Заснуть и разобрать память сейчас",
@@ -121,17 +140,8 @@ botCommands.command(
       await ctx.reply("только для админов");
       return;
     }
-    await ctx.replyWithChatAction("typing").catch(() => {});
-    const outcome = await sleepChat(String(ctx.chat.id), { force: true });
-    if (outcome.status === "failed") {
-      await ctx.reply("сон не удался, подробности в логе");
-    } else if (outcome.status === "skipped") {
-      await ctx.reply("спать нечего");
-    } else {
-      await ctx.reply(
-        `поспал: ${outcome.messages} сообщений, ${outcome.inputTokens}/${outcome.outputTokens} токенов`,
-      );
-    }
+    await ctx.reply("засыпаю");
+    void sleepAndReport(ctx);
   },
 );
 

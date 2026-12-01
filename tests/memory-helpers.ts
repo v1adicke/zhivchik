@@ -199,10 +199,16 @@ function reply(text: string): GenerateResult {
   };
 }
 
-/** Модель, которая на любой запрос отвечает этим JSON. */
-export function mockSleep(result: unknown): MockLanguageModelV3 {
+/** Модель, которая на любой запрос отвечает этим JSON, а если дан gate, то после него. */
+export function mockSleep(
+  result: unknown,
+  gate?: Promise<unknown>,
+): MockLanguageModelV3 {
   return new MockLanguageModelV3({
-    doGenerate: async () => reply(JSON.stringify(result)),
+    doGenerate: async () => {
+      await gate;
+      return reply(JSON.stringify(result));
+    },
   });
 }
 
