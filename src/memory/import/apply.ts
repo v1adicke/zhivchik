@@ -86,9 +86,11 @@ class FileCheck {
     if (value === undefined) {
       return;
     }
+    const parsed = new Date(`${value}T00:00:00Z`);
     const valid =
       /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-      new Date(`${value}T00:00:00Z`).toISOString().startsWith(value);
+      !Number.isNaN(parsed.getTime()) &&
+      parsed.toISOString().startsWith(value);
     if (!valid) {
       this.fail(path, `«${value}» не дата вида YYYY-MM-DD`);
     }

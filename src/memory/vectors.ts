@@ -5,6 +5,7 @@ import { getMemoryDb } from "./db";
 import { getEpisode, getLoreItem } from "./store";
 import {
   invalidateVectorCache,
+  cacheVersion,
   vectorCache,
   type CachedVectors,
 } from "./vector-cache";
@@ -147,6 +148,13 @@ export async function embedQuery(
 
 function loadVectors(chatId: string): CachedVectors {
   const model = modelName();
+  const { data_version: version } = getMemoryDb()
+    .query("PRAGMA data_version")
+    .get() as { data_version: number };
+  if (cacheVersion.value !== version) {
+    vectorCache.clear();
+    cacheVersion.value = version;
+  }
   const cached = vectorCache.get(chatId);
   if (cached?.model === model) {
     return cached;

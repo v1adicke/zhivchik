@@ -1,3 +1,7 @@
+import { Database } from "bun:sqlite";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { getConfig, setConfig } from "../src/config";
 import {
@@ -140,4 +144,30 @@ test("undoLastSleep drops the vectors of what it removed", async () => {
   expect(searchVectors(1, query, 5).map((hit) => hit.ref)).toEqual([
     "episode:1",
   ]);
+});
+
+test("search sees vectors committed by another connection", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "vectors-"));
+  const path = join(dir, "memory.db");
+  try {
+    openMemoryDb(path);
+    const query = (await fakeEmbed(["пельмени"]))[0]!;
+    expect(hasVectors(1)).toBe(false);
+
+    const { provider, model } = getConfig().serviceModels.embedding;
+    const other = new Database(path);
+    other.run("PRAGMA busy_timeout = 5000");
+    other.run(
+      "INSERT INTO vectors (chat_id, ref, model, dims, vec) VALUES ('1', 'episode:9', ?, 1024, ?)",
+      [`${provider}/${model}`, new Uint8Array(query.buffer)],
+    );
+    other.close();
+
+    expect(searchVectors(1, query, 5).map((hit) => hit.ref)).toEqual([
+      "episode:9",
+    ]);
+  } finally {
+    closeMemoryDb();
+    await rm(dir, { recursive: true, force: true });
+  }
 });

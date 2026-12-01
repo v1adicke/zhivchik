@@ -1,6 +1,7 @@
 import type { SavedMessage } from "../session";
 import { indexTerms, normalizeText } from "../text-search";
 import { getMemoryDb } from "./db";
+import { unknownName } from "./import/names";
 
 const TRIGRAM_MIN_LETTERS = 4;
 const TRIGRAM_MIN_SIMILARITY = 0.5;
@@ -47,6 +48,9 @@ export function seedTelegramAliases(
   const key = String(chatId);
   const opts = { origin: "telegram" as const };
   const name = message.from.trim();
+  if (name === unknownName(message.fromId)) {
+    return;
+  }
   addAlias(key, message.fromId, name, { ...opts, kind: "name" });
 
   const parts = name.split(/\s+/);

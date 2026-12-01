@@ -13,6 +13,7 @@ import {
   lastSleep,
   openMemoryDb,
   pendingNotes,
+  rememberMessage,
   personAliases,
   shouldSleep,
   writeSleep,
@@ -325,45 +326,77 @@ function rememberLive(): void {
   );
 }
 
-test("a running import keeps the night away", async () => {
-  getMemoryDb().run(
-    `INSERT INTO messages (chat_id, id, from_id, from_name, is_bot, is_from_me, kind, text, date, norm)
-     VALUES (?, 1000, 555, 'Бот', 1, 1, 'text', 'я тут', 1, '')`,
-    [chatId],
+function seedFreshChat(): void {
+  rememberMessage(
+    chatId,
+    msg({
+      id: 1000,
+      fromId: 555,
+      from: "Бот",
+      isBot: true,
+      isFromMe: true,
+      date: 1,
+    }),
   );
+  for (let id = 1001; id <= 1040; id++) {
+    rememberMessage(chatId, msg({ id, fromId: 7, from: "Аня Тестова" }));
+  }
+}
+
+const lockedAt = () =>
+  (
+    getMemoryDb()
+      .query("SELECT import_lock_at AS at FROM chats WHERE chat_id = ?")
+      .get(chatId) as { at: string | null }
+  ).at;
+
+test("a running import keeps the night away", async () => {
+  seedFreshChat();
   await writeOut(validOut());
-  let duringImport: boolean | undefined;
+  const during: { sleeps?: boolean; lock?: string | null } = {};
   await apply(async (texts) => {
-    duringImport = shouldSleep(chatId, new Date());
-    expect(
-      getMemoryDb().query("SELECT import_lock_at FROM chats").get(),
-    ).not.toEqual({
-      import_lock_at: null,
-    });
+    during.sleeps = shouldSleep(chatId, new Date());
+    during.lock = lockedAt();
     return fakeEmbed(texts);
   });
-  expect(duringImport).toBe(false);
-  expect(
-    getMemoryDb().query("SELECT import_lock_at AS at FROM chats").get(),
-  ).toEqual({ at: null });
+  expect(during.sleeps).toBe(false);
+  expect(during.lock).not.toBeNull();
+  expect(shouldSleep(chatId, new Date())).toBe(true);
+  expect(lockedAt()).toBeNull();
 });
 
 test("a failed apply never leaves the chat locked", async () => {
   await writeOut(validOut());
-  await expect(
-    apply(async () => {
-      throw new Error("нет сети");
-    }),
-  ).resolves.toBeDefined();
-  expect(
-    getMemoryDb().query("SELECT import_lock_at AS at FROM chats").get(),
-  ).toEqual({ at: null });
+  getMemoryDb().run("DROP TABLE digests");
+  await expect(apply()).rejects.toThrow();
+  expect(lockedAt()).toBeNull();
+});
 
-  await writeOut({ "digest.json": { digest: 5 } });
-  await expect(apply()).rejects.toBeInstanceOf(ImportError);
-  expect(
-    getMemoryDb().query("SELECT import_lock_at AS at FROM chats").get(),
-  ).toEqual({ at: null });
+test("an impossible date is an ImportError, not a RangeError", async () => {
+  const people = validOut()["state/people.json"] as {
+    lines: { since: string }[];
+  }[];
+  people[0]!.lines[0]!.since = "2026-13-01";
+  await writeOut({ ...validOut(), "state/people.json": people });
+  const error = await apply().catch((e) => e);
+  expect(error).toBeInstanceOf(ImportError);
+  expect(error.message).toMatch(/out\/state\/people\.json: 0\.lines\.0\.since/);
+});
+
+test("unresolved participants get no aliases, resolved ones do", async () => {
+  await writeOut(validOut());
+  await writeFile(
+    join(dir, "participants.json"),
+    JSON.stringify([
+      { id: 7, name: "Аня Тестова", username: "anya" },
+      { id: 8, name: "участник 8" },
+      { id: 555, name: "Бот" },
+    ]),
+  );
+  await apply();
+  expect(personAliases(chatId, 8)).toEqual([]);
+  expect(getArchivedMessage(chatId, 3)).toMatchObject({ from: "участник 8" });
+  expect(personAliases(chatId, 7)).toContain("Аня Тестова");
 });
 
 test("--db works on a copy and leaves the live base alone", async () => {

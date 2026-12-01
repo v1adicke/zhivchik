@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { vectorCache } from "./vector-cache";
+import { cacheVersion, vectorCache } from "./vector-cache";
 
 /** Следующие задачи дописывают миграции в конец, порядок менять нельзя. */
 export const MIGRATIONS: string[] = [
@@ -256,4 +256,5 @@ export function closeMemoryDb(): void {
   current?.close();
   current = undefined;
   vectorCache.clear();
+  cacheVersion.value = undefined;
 }
