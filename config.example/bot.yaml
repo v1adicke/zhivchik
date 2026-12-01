@@ -16,7 +16,7 @@ description: весёлый участник чата
 # фразы отказа провайдера: бот выделит фразу и сбросит контекст
 # refusal_phrases: []
 
-# default — встроенные правила «живого человека», none — без них, file — свои из core.md
+# default: встроенные правила «живого человека», none: без них, file: свои из core.md рядом
 # core_rules: default
 
 # features:
@@ -24,6 +24,15 @@ description: весёлый участник чата
 #   voice: true
 #   unprompted_stickers: true
 #   media_ingest: false
+
+# стартовые стикеры кладутся в stickers.json рядом, формат подскажет /capturesticker
+
+# свой OpenAI-совместимый провайдер, ключ берется из переменной окружения
+# providers:
+#   yandex:
+#     type: openai-compatible
+#     base_url: https://llm.api.cloud.yandex.net/v1
+#     api_key_env: YC_API_KEY
 
 # свои модели целиком заменяют встроенный список
 # models:
@@ -33,3 +42,5 @@ description: весёлый участник чата
 # служебные модели, незаданные берутся по умолчанию
 # service_models:
 #   media_vision: { provider: openrouter, model: x-ai/grok-4.3 }
+#   image: { model: microsoft/mai-image-2.7-flash }
+#   tts: { model: google/gemini-3.1-flash-tts-preview, voice: Achird }

@@ -82,3 +82,24 @@ test("release reuses the ci checks", async () => {
   const release = await workflow("release.yml");
   expect(release.jobs.checks?.uses).toBe("./.github/workflows/ci.yml");
 });
+
+test("readme covers env vars and commands and stays short", async () => {
+  const readme = await read("README.md");
+  const vars = (await read(".env.example"))
+    .split("\n")
+    .map((line) => line.split("=")[0]!)
+    .filter(
+      (name) =>
+        /^[A-Z_]+$/.test(name) &&
+        !name.startsWith("OTEL") &&
+        !name.startsWith("AI_TELEMETRY"),
+    );
+  for (const name of vars) {
+    expect(readme).toContain(name);
+  }
+  for (const command of ["/setup", "/settings", "/myid", "/allow"]) {
+    expect(readme).toContain(command);
+  }
+  expect(readme.split("\n").length).toBeLessThanOrEqual(100);
+  expect((await read("DEPLOY.md")).split("\n").length).toBeLessThanOrEqual(120);
+});
