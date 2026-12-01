@@ -25,11 +25,13 @@ const { setupBot } = await import("../src/bot");
 const { initConfig } = await import("../src/config");
 const { addAlias } = await import("../src/memory/people");
 const {
+  addNote,
   clearDerived,
   countDerived,
   getDigest,
   getMemoryDb,
   lastSleep,
+  pendingNotes,
   setSleepDeps,
   writeSleep,
 } = await import("../src/memory");
@@ -140,6 +142,32 @@ test("clearmemory wipes the derived memory", async () => {
   await say("/clearmemory");
   expect(lastReply()).toBe("память чата стерта, архив на месте");
   expect(countDerived(CHAT).episodes).toBe(0);
+});
+
+test("clearmemory also clears notes, mentions and forgets", async () => {
+  seedMemory();
+  const db = getMemoryDb();
+  addNote({ chatId: CHAT, kind: "remember", text: "помни про пельмени" });
+  db.run("INSERT INTO mentions (chat_id, ref, at) VALUES (?, ?, ?)", [
+    String(CHAT),
+    "episode:1",
+    1,
+  ]);
+  db.run("INSERT INTO forgets (chat_id, text, created_at) VALUES (?, ?, ?)", [
+    String(CHAT),
+    "забудь",
+    "2026-11-01",
+  ]);
+  await say("/clearmemory");
+  expect(pendingNotes(CHAT)).toEqual([]);
+  const count = (table: string) =>
+    (
+      db
+        .query(`SELECT COUNT(*) AS n FROM ${table} WHERE chat_id = ?`)
+        .get(String(CHAT)) as { n: number }
+    ).n;
+  expect(count("mentions")).toBe(0);
+  expect(count("forgets")).toBe(0);
 });
 
 test("an admin can see a card by nickname", async () => {
