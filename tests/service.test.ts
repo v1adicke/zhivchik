@@ -6,6 +6,7 @@ import type { SeedSticker } from "../src/config/types";
 import { applySeed, type StickerEntry } from "../src/stickers/library";
 import { buildStickerPickerPrompt } from "../src/stickers/select";
 import { createTelegramTools } from "../src/tools";
+import { isUnpromptedEnabled } from "../src/unprompted";
 import { testConfig } from "./helpers";
 
 test("service prompts carry the persona", () => {
@@ -59,4 +60,23 @@ test("feature switches remove tools", () => {
   expect(tools).not.toContain("generateImage");
   expect(tools).not.toContain("generateVoiceMessage");
   expect(tools).toContain("reactToMessage");
+});
+
+test("unprompted stickers need stickers to exist", () => {
+  expect(isUnpromptedEnabled(testConfig())).toBe(false);
+  const withIngest = testConfig({
+    features: { ...testConfig().features, mediaIngest: true },
+  });
+  expect(isUnpromptedEnabled(withIngest)).toBe(true);
+  expect(
+    isUnpromptedEnabled(
+      testConfig({
+        features: {
+          ...testConfig().features,
+          mediaIngest: true,
+          unpromptedStickers: false,
+        },
+      }),
+    ),
+  ).toBe(false);
 });

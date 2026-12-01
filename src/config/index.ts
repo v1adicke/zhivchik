@@ -21,6 +21,11 @@ export function setConfig(config: BotConfig): void {
   current = config;
 }
 
+// стикеры бывают только из stickers.json или выученные в чате
+export function stickersAvailable(config: BotConfig): boolean {
+  return config.stickers.length > 0 || config.features.mediaIngest;
+}
+
 export function withTelegramName(
   config: BotConfig,
   firstName: string,

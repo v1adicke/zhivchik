@@ -1,3 +1,4 @@
+import { stickersAvailable } from "../../config";
 import type { BotConfig } from "../../config/types";
 import { CORE_RULES_TEMPLATE } from "./core";
 import {
@@ -92,7 +93,9 @@ export function buildSystemPrompt(opts: BuildSystemPromptOptions): string {
   const sections = [
     coreRules(config),
     config.persona,
-    opts.tools || opts.textProtocol ? STICKER_RULES : undefined,
+    (opts.tools || opts.textProtocol) && stickersAvailable(config)
+      ? STICKER_RULES
+      : undefined,
     context,
     opts.unprompted ? UNPROMPTED_RULES : decision,
   ].filter(Boolean);

@@ -37,7 +37,10 @@ test("core rules none and file", () => {
 });
 
 test("sticker rules follow persona only when actions exist", () => {
-  const config = testConfig({ persona: "ЛОР ПЕРСОНАЖА" });
+  const config = testConfig({
+    persona: "ЛОР ПЕРСОНАЖА",
+    features: { ...testConfig().features, mediaIngest: true },
+  });
   const withTools = buildSystemPrompt({ ...base, config });
   expect(withTools.indexOf("Стикеры:")).toBeGreaterThan(
     withTools.indexOf("ЛОР ПЕРСОНАЖА"),
@@ -90,4 +93,24 @@ test("transcript time follows the offset", () => {
     date: 0,
   });
   expect(line).toContain("| 19:00 |");
+});
+
+test("no sticker rules when the bot can have no stickers", () => {
+  const empty = testConfig({ persona: "ЛОР ПЕРСОНАЖА" });
+  expect(buildSystemPrompt({ ...base, config: empty })).not.toContain(
+    "Стикеры:",
+  );
+  const seeded = testConfig({
+    stickers: [
+      {
+        id: "cat",
+        fileId: "F",
+        kind: "static",
+        description: "кот",
+        status: "ready",
+        source: "seed",
+      },
+    ],
+  });
+  expect(buildSystemPrompt({ ...base, config: seeded })).toContain("Стикеры:");
 });
