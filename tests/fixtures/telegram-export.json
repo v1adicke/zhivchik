@@ -1,0 +1,114 @@
+{
+  "name": "Тестовая группа",
+  "type": "private_supergroup",
+  "id": 1234567890,
+  "messages": [
+    {
+      "id": 1,
+      "type": "service",
+      "date": "2026-05-01T12:00:00",
+      "date_unixtime": "1777626000",
+      "actor": "Контакт Семь",
+      "actor_id": "user7",
+      "action": "pin_message",
+      "text": ""
+    },
+    {
+      "id": 2,
+      "type": "message",
+      "date": "2026-05-01T12:05:00",
+      "date_unixtime": "1777626300",
+      "from": "Контакт Семь",
+      "from_id": "user7",
+      "text": "привет всем",
+      "text_entities": []
+    },
+    {
+      "id": 3,
+      "type": "message",
+      "date": "2026-05-01T12:06:00",
+      "date_unixtime": "1777626360",
+      "from": "Контакт Восемь",
+      "from_id": "user8",
+      "reply_to_message_id": 2,
+      "text": ["смотри ", { "type": "link", "text": "ссылку" }, " тут"],
+      "edited_unixtime": "1777626400"
+    },
+    {
+      "id": 4,
+      "type": "message",
+      "date": "2026-05-01T12:07:00",
+      "date_unixtime": "1777626420",
+      "from": "Контакт Семь",
+      "from_id": "user7",
+      "photo": "(File not included. Change data exporting settings to download.)",
+      "width": 800,
+      "height": 600,
+      "text": ""
+    },
+    {
+      "id": 5,
+      "type": "message",
+      "date": "2026-05-01T12:10:00",
+      "date_unixtime": "1777626600",
+      "from": "Контакт Восемь",
+      "from_id": "user8",
+      "media_type": "sticker",
+      "sticker_emoji": "😂",
+      "text": ""
+    },
+    {
+      "id": 6,
+      "type": "message",
+      "date": "2026-05-01T12:11:00",
+      "date_unixtime": "1777626660",
+      "from": "Контакт Семь",
+      "from_id": "user7",
+      "media_type": "voice_message",
+      "duration_seconds": 7,
+      "text": ""
+    },
+    {
+      "id": 7,
+      "type": "message",
+      "date": "2026-05-02T13:00:00",
+      "date_unixtime": "1777716000",
+      "from": "Бот",
+      "from_id": "user555",
+      "text": "всем добрый день"
+    },
+    {
+      "id": 8,
+      "type": "message",
+      "date": "2026-05-02T13:01:00",
+      "date_unixtime": "1777716060",
+      "from": "Контакт Восемь",
+      "from_id": "user8",
+      "reply_to_message_id": 77,
+      "reply_to_peer_id": "channel999",
+      "forwarded_from": "Контакт Семь",
+      "text": null
+    },
+    {
+      "id": 9,
+      "type": "message",
+      "date": "2026-05-02T13:02:00",
+      "date_unixtime": "1777716120",
+      "from": "Новости",
+      "from_id": "channel42",
+      "file": "(File not included.)",
+      "mime_type": "application/pdf",
+      "text": "отчет"
+    },
+    {
+      "id": 10,
+      "type": "message",
+      "date": "2026-05-02T13:03:00",
+      "date_unixtime": "1777716180",
+      "from": "Контакт Семь",
+      "from_id": "user7",
+      "poll": { "question": "Куда идем?", "closed": false, "answers": [] },
+      "text": ""
+    }
+  ]
+}

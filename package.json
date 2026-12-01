@@ -5,6 +5,7 @@
   "scripts": {
     "build": "bun build ./src/index.ts --outdir ./out --target bun",
     "format": "prettier --write .",
+    "memory:import": "bun run src/memory/cli-import.ts",
     "format:check": "prettier --check .",
     "lint": "eslint .",
     "prepare": "husky",
