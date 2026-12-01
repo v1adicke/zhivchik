@@ -72,7 +72,7 @@ export type MemoryWrite = {
 };
 
 export type SleepMeta = {
-  kind: "night" | "import" | "refresh";
+  kind: "night" | "import" | "refresh" | "clear";
   fromMessageId: number;
   toMessageId: number;
   inputTokens: number;

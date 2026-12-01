@@ -3,6 +3,7 @@ import {
   activeCard,
   addNote,
   clearDerived,
+  clearMemory,
   closeMemoryDb,
   countDerived,
   countMessages,
@@ -274,7 +275,7 @@ test("undo brings the memory back to the previous night", () => {
   );
   expect(pendingNotes(1)).toEqual([]);
 
-  expect(undoLastSleep(1)).toBe(true);
+  expect(undoLastSleep(1)).toBe("undone");
   expect(getDigest(1)).toBe("выжимка");
   expect(activeCard(1, 7)).toHaveLength(1);
   expect(lastSleptMessageId(1)).toBe(50);
@@ -299,7 +300,7 @@ test("undo does not reopen what was forgotten", () => {
 });
 
 test("undo with no sleeps does nothing", () => {
-  expect(undoLastSleep(1)).toBe(false);
+  expect(undoLastSleep(1)).toBe("nothing");
 });
 
 test("tokens are summed over recent sleeps", () => {
@@ -310,23 +311,32 @@ test("tokens are summed over recent sleeps", () => {
   expect(tokensSince(2, new Date(0))).toBe(0);
 });
 
-test("clearing memory keeps the archive and, on request, the forget list", () => {
+test("clearing memory keeps the archive, the forget list and the sleeps", () => {
   rememberMessage(1, msg({ id: 1, fromId: 7, from: "Федя" }));
   writeSleep(1, sampleWrite(), meta({ toMessageId: 50 }));
   getMemoryDb().run(
     "INSERT INTO forgets (chat_id, text, author_id, created_at) VALUES ('1', 'не помнить', 7, '2026-11-01')",
   );
 
-  clearDerived(1, { keepForgets: true });
+  clearDerived(1);
   expect(countMessages(1)).toBe(1);
   expect(forgetList(1).map((f) => f.text)).toEqual(["не помнить"]);
   expect(countDerived(1)).toEqual({ people: 0, episodes: 0, lore: 0 });
   expect(getDigest(1)).toBeUndefined();
   expect(searchEpisodes(1, searchTerms("пельмени"))).toEqual([]);
   expect(resolvePeople(1, "федя")).toEqual([7]);
+  expect(lastSleptMessageId(1)).toBe(50);
+});
 
-  clearDerived(1);
-  expect(forgetList(1)).toEqual([]);
+test("an import and a cleared memory are not undone", () => {
+  writeSleep(1, sampleWrite(), meta({ kind: "import", toMessageId: 50 }));
+  expect(undoLastSleep(1)).toBe("import");
+  expect(countDerived(1).episodes).toBe(1);
+
+  writeSleep(1, emptyWrite(), meta({ toMessageId: 60 }));
+  clearMemory(1);
+  expect(undoLastSleep(1)).toBe("cleared");
+  expect(lastSleep(1)).toMatchObject({ kind: "clear", toMessageId: 60 });
 });
 
 test("memory of one chat never shows in another", () => {

@@ -58,6 +58,7 @@ export {
 export {
   SLEEP_CHUNK_CHARS,
   SLEEP_MAX_OUTPUT_TOKENS,
+  SLEEP_NIGHT_LIMITS,
   SLEEP_TOOL_STEPS,
   refreshRareCards,
   setSleepDeps,
@@ -88,6 +89,7 @@ export {
 export {
   activeCard,
   clearDerived,
+  clearMemory,
   countDerived,
   forgetList,
   getDigest,

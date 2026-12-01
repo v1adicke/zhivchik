@@ -359,7 +359,7 @@ export async function applyImport(
     log("Заменяю память чата");
     const db = getMemoryDb();
     const written = db.transaction(() => {
-      clearDerived(chatId, { keepForgets: true });
+      clearDerived(chatId);
       db.run(
         "UPDATE notes SET processed_by = NULL WHERE chat_id = ? AND kind = 'remember'",
         [chatId],
