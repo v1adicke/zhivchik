@@ -1,0 +1,98 @@
+import { z } from "zod";
+
+const reasoning = z.enum(["low", "medium", "high"]);
+
+const serviceModel = z
+  .object({
+    provider: z.string().min(1).default("openrouter"),
+    model: z.string().min(1),
+    provider_order: z.array(z.string().min(1)).optional(),
+    reasoning: reasoning.optional(),
+  })
+  .strict();
+
+const model = z
+  .object({
+    id: z.string().min(1),
+    label: z.string().min(1),
+    provider: z.string().min(1),
+    model: z.string().min(1),
+    vision: z.boolean().default(false),
+    tools: z.boolean().default(true),
+    provider_order: z.array(z.string().min(1)).optional(),
+    reasoning: reasoning.optional(),
+  })
+  .strict();
+
+export const botFileSchema = z
+  .object({
+    name: z.string().optional(),
+    aliases: z.array(z.string().min(1)).optional(),
+    description: z.string().min(1).optional(),
+    admins: z.array(z.number().int().positive()).optional(),
+    start_message: z.string().min(1).optional(),
+    timezone_offset_hours: z.number().int().min(-12).max(14).optional(),
+    refusal_phrases: z.array(z.string().min(1)).optional(),
+    core_rules: z.enum(["default", "none", "file"]).optional(),
+    features: z
+      .object({
+        images: z.boolean().optional(),
+        voice: z.boolean().optional(),
+        unprompted_stickers: z.boolean().optional(),
+        media_ingest: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
+    providers: z
+      .record(
+        z.string(),
+        z
+          .object({
+            type: z.literal("openai-compatible"),
+            base_url: z.url(),
+            api_key_env: z.string().min(1),
+          })
+          .strict(),
+      )
+      .optional(),
+    models: z.array(model).min(1).optional(),
+    default_model: z.string().min(1).optional(),
+    service_models: z
+      .object({
+        classifier: serviceModel.optional(),
+        sticker_picker: serviceModel.optional(),
+        vision: serviceModel.optional(),
+        media_vision: serviceModel.optional(),
+        image: z
+          .object({ model: z.string().min(1) })
+          .strict()
+          .optional(),
+        tts: z
+          .object({
+            model: z.string().min(1).optional(),
+            voice: z.string().min(1).optional(),
+          })
+          .strict()
+          .optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+export type BotFile = z.infer<typeof botFileSchema>;
+
+export const stickersFileSchema = z.array(
+  z
+    .object({
+      id: z.string().min(1),
+      fileId: z.string().min(1),
+      fileUniqueId: z.string().min(1).optional(),
+      emoji: z.string().optional(),
+      kind: z.enum(["static", "animated", "video"]),
+      description: z.string().min(1),
+      status: z.literal("ready").default("ready"),
+      source: z.literal("seed").default("seed"),
+    })
+    .strict(),
+);

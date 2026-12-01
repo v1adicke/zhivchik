@@ -1,0 +1,131 @@
+import { expect, test } from "bun:test";
+import { loadConfig } from "../src/config/load";
+import { writeConfigDir } from "./helpers";
+
+test("no config dir gives defaults", async () => {
+  const config = await loadConfig("/nonexistent/persona-bot-config");
+  expect(config.defaultModel).toBe("gemini-3.1-flash-lite");
+  expect(config.features).toEqual({
+    images: true,
+    voice: true,
+    unpromptedStickers: true,
+    mediaIngest: false,
+  });
+});
+
+test("snake_case keys map to camelCase", async () => {
+  const dir = await writeConfigDir({
+    "bot.yaml": "name: Саша\nstart_message: Йо\ntimezone_offset_hours: -5\n",
+  });
+  const config = await loadConfig(dir);
+  expect([
+    config.name,
+    config.startMessage,
+    config.timezoneOffsetHours,
+  ]).toEqual(["Саша", "Йо", -5]);
+});
+
+test("unknown key names the file and the key", async () => {
+  const dir = await writeConfigDir({ "bot.yaml": "colour: red\n" });
+  await expect(loadConfig(dir)).rejects.toThrow(/bot\.yaml.*colour/);
+});
+
+test("persona.md loses BOM and CRLF", async () => {
+  const dir = await writeConfigDir({
+    "persona.md": "\uFEFFстрока 1\r\nстрока 2\r\n",
+  });
+  expect((await loadConfig(dir)).persona).toBe("строка 1\nстрока 2");
+});
+
+test("core_rules file needs core.md", async () => {
+  const dir = await writeConfigDir({ "bot.yaml": "core_rules: file\n" });
+  await expect(loadConfig(dir)).rejects.toThrow(/core\.md/);
+});
+
+test("core_rules file reads core.md", async () => {
+  const dir = await writeConfigDir({
+    "bot.yaml": "core_rules: file\n",
+    "core.md": "СВОИ ПРАВИЛА\n",
+  });
+  expect((await loadConfig(dir)).coreRulesText).toBe("СВОИ ПРАВИЛА");
+});
+
+test("models replace defaults and default_model must exist", async () => {
+  const dir = await writeConfigDir({
+    "bot.yaml":
+      "models:\n  - { id: a, label: A, provider: openrouter, model: x/a, vision: false, tools: true }\ndefault_model: b\n",
+  });
+  await expect(loadConfig(dir)).rejects.toThrow(/default_model/);
+});
+
+test("models replace defaults", async () => {
+  const dir = await writeConfigDir({
+    "bot.yaml":
+      "models:\n  - { id: a, label: A, provider: openrouter, model: x/a, vision: false, tools: true, provider_order: [p] }\ndefault_model: a\n",
+  });
+  const config = await loadConfig(dir);
+  expect(config.models).toEqual([
+    {
+      id: "a",
+      label: "A",
+      provider: "openrouter",
+      model: "x/a",
+      vision: false,
+      tools: true,
+      providerOrder: ["p"],
+    },
+  ]);
+  expect(config.defaultModel).toBe("a");
+});
+
+test("provider_order only on openrouter", async () => {
+  process.env.TEST_Y_KEY = "x";
+  const dir = await writeConfigDir({
+    "bot.yaml":
+      "providers:\n  y: { type: openai-compatible, base_url: https://example.test/v1, api_key_env: TEST_Y_KEY }\nmodels:\n  - { id: a, label: A, provider: y, model: m, vision: false, tools: false, provider_order: [p] }\ndefault_model: a\n",
+  });
+  await expect(loadConfig(dir)).rejects.toThrow(/provider_order/);
+});
+
+test("model provider must be declared", async () => {
+  const dir = await writeConfigDir({
+    "bot.yaml":
+      "models:\n  - { id: a, label: A, provider: nope, model: m, vision: false, tools: true }\ndefault_model: a\n",
+  });
+  await expect(loadConfig(dir)).rejects.toThrow(/nope/);
+});
+
+test("missing provider key env is a startup error", async () => {
+  delete process.env.TEST_MISSING_KEY;
+  const dir = await writeConfigDir({
+    "bot.yaml":
+      "providers:\n  y: { type: openai-compatible, base_url: https://example.test/v1, api_key_env: TEST_MISSING_KEY }\n",
+  });
+  await expect(loadConfig(dir)).rejects.toThrow(/TEST_MISSING_KEY/);
+});
+
+test("service models merge with defaults", async () => {
+  const dir = await writeConfigDir({
+    "bot.yaml":
+      "service_models:\n  media_vision: { provider: openrouter, model: x-ai/grok-4.3 }\n",
+  });
+  const config = await loadConfig(dir);
+  expect(config.serviceModels.mediaVision.model).toBe("x-ai/grok-4.3");
+  expect(config.serviceModels.classifier).toEqual({
+    provider: "openrouter",
+    model: "openai/gpt-oss-120b",
+    reasoning: "low",
+  });
+});
+
+test("seed stickers get ready and seed", async () => {
+  const dir = await writeConfigDir({
+    "stickers.json":
+      '[{"id":"cat","fileId":"F","kind":"static","description":"кот"}]',
+  });
+  expect((await loadConfig(dir)).stickers[0]).toMatchObject({
+    id: "cat",
+    status: "ready",
+    source: "seed",
+  });
+});

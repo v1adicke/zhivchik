@@ -9,6 +9,7 @@
     "lint": "eslint .",
     "prepare": "husky",
     "start": "bun run src/index",
+    "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
   "private": true,
