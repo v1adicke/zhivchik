@@ -1,4 +1,3 @@
-import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -112,8 +111,9 @@ test("json memory moves into the database once", async () => {
 test("a second connection writes while the first holds a transaction", async () => {
   const path = join(tmp, "memory.db");
   openMemoryDb(path);
-  const b = new Database(path);
-  b.exec("PRAGMA busy_timeout = 5000");
+  expect(getMemoryDb().query("PRAGMA journal_mode").get()).toEqual({
+    journal_mode: "wal",
+  });
 
   const holder = Bun.spawn(
     [
@@ -133,13 +133,11 @@ test("a second connection writes while the first holds a transaction", async () 
   await reader.read();
 
   const started = performance.now();
-  expect(() =>
-    b.run("INSERT INTO meta(key, value) VALUES ('x', '1')"),
-  ).not.toThrow();
+  expect(() => rememberMessage(1, msg({ id: 1 }))).not.toThrow();
   expect(performance.now() - started).toBeGreaterThan(100);
 
-  await holder.exited;
-  b.close();
+  expect(await holder.exited).toBe(0);
+  expect(getArchivedMessage(1, 1)).toBeDefined();
 });
 
 test("writing into a big archive stays fast", () => {
