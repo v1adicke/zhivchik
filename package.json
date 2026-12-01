@@ -8,6 +8,7 @@
     "format:check": "prettier --check .",
     "lint": "eslint .",
     "prepare": "husky",
+    "prompt:preview": "bun run src/prompt-preview.ts",
     "start": "bun run src/index",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
