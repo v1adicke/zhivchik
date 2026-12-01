@@ -6,6 +6,8 @@ export type ParsedExport = {
   type: string;
   messages: SavedMessage[];
   participants: { id: number; name: string }[];
+  /** id сообщения -> id пользователя, от которого оно переслано. */
+  forwardedFromUser: Record<number, number>;
 };
 
 type ExportEntity = { type?: string; text?: string };
@@ -21,6 +23,7 @@ type ExportMessage = {
   reply_to_message_id?: number;
   reply_to_peer_id?: string;
   forwarded_from?: string | null;
+  forwarded_from_id?: string;
   text?: ExportText;
   photo?: string;
   media_type?: string;
@@ -110,6 +113,18 @@ function describeMedia(
   return undefined;
 }
 
+const FORWARDED = "переслано";
+
+function forwardLabel(raw: ExportMessage): string | undefined {
+  if (!raw.forwarded_from && !raw.forwarded_from_id) {
+    return undefined;
+  }
+  // имя пересланного от пользователя это имя из контактов, название канала публичное
+  return raw.forwarded_from_id?.startsWith("channel") && raw.forwarded_from
+    ? raw.forwarded_from
+    : FORWARDED;
+}
+
 function authorOf(fromId: string | undefined): number | undefined {
   const match = fromId?.match(/^user(\d+)$/);
   return match ? Number(match[1]) : undefined;
@@ -127,6 +142,7 @@ export function parseTelegramExport(
   };
   const messages: SavedMessage[] = [];
   const participants = new Map<number, string>();
+  const forwardedFromUser: Record<number, number> = {};
 
   for (const raw of data.messages) {
     if (raw.type === "service") {
@@ -135,6 +151,10 @@ export function parseTelegramExport(
     const fromId = authorOf(raw.from_id);
     const described = describeMedia(raw);
     const isFromMe = fromId !== undefined && fromId === opts.botId;
+    const forwardedId = authorOf(raw.forwarded_from_id);
+    if (forwardedId !== undefined) {
+      forwardedFromUser[raw.id] = forwardedId;
+    }
     if (fromId !== undefined) {
       participants.set(fromId, raw.from ?? `участник ${fromId}`);
     }
@@ -150,7 +170,7 @@ export function parseTelegramExport(
       kind: described?.kind ?? "text",
       text: textOf(raw.text),
       media: described?.media,
-      forward: raw.forwarded_from ?? undefined,
+      forward: forwardLabel(raw),
       date: Number(raw.date_unixtime),
       editedDate: raw.edited_unixtime ? Number(raw.edited_unixtime) : undefined,
     });
@@ -162,5 +182,6 @@ export function parseTelegramExport(
     type: chatKind(data.type),
     messages,
     participants: [...participants].map(([id, name]) => ({ id, name })),
+    forwardedFromUser,
   };
 }

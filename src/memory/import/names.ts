@@ -61,3 +61,25 @@ export async function resolveExportNames(
   }
   return names;
 }
+
+/** То же, но говорит, сколько имен нашлось, и отказывает, если не нашлось ни одного. */
+export async function resolveNamesChecked(
+  chatId: string,
+  ids: number[],
+  opts: { token: string; fetch?: typeof fetch; log: (line: string) => void },
+): Promise<Record<number, ExportName>> {
+  const names = await resolveExportNames(chatId, ids, opts);
+  const resolved = ids.filter((id) => names[id]!.name !== unknownName(id));
+  opts.log(`Имена получены у бота: ${resolved.length} из ${ids.length}`);
+  if (ids.length && !resolved.length) {
+    throw new Error(
+      "Бот не отдал ни одно имя. Проверьте TELEGRAM_API_KEY (токен рабочий, бот состоит в чате) и сеть, либо задайте имена через --names.",
+    );
+  }
+  if (resolved.length < ids.length) {
+    opts.log(
+      `Внимание: ${ids.length - resolved.length} участников названы «участник <id>», задайте их имена через --names, если нужно.`,
+    );
+  }
+  return names;
+}

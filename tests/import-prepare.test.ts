@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { SLEEP_CHUNK_CHARS } from "../src/memory/sleep";
 import { SLEEP_RULES } from "../src/memory/prompts";
 import { dayFileSchema } from "../src/memory/import/files";
-import { resolveExportNames } from "../src/memory/import/names";
+import {
+  resolveExportNames,
+  resolveNamesChecked,
+} from "../src/memory/import/names";
 import { prepareImport } from "../src/memory/import/prepare";
 import { parseTelegramExport } from "../src/memory/import/telegram-export";
 
@@ -96,7 +99,7 @@ test("prepare writes days, instructions and schemas", async () => {
     botId: 555,
     tzOffsetHours: 3,
   });
-  expect(result).toEqual({ days: 2, files: 2, messages: 9 });
+  expect(result).toEqual({ days: 2, files: 2, messages: 12 });
   const day = await Bun.file(join(out, "days/2026-05-01.txt")).text();
   expect(day).toContain("#3 [");
   expect(day).toContain("участник 8 (id 8) ↩#2");
@@ -182,4 +185,53 @@ test("day files schema accepts episodes without dates", () => {
     ],
   });
   expect(parsed.claims).toHaveLength(1);
+});
+
+test("forwards keep channel titles and hide outsider names", async () => {
+  const names = { 7: { name: "Тима" }, 8: { name: "Боря" } };
+  await prepareImport(fixturePath, out, { names, botId: 555 });
+  const all = await readAllText(out);
+  const day = await Bun.file(join(out, "days/2026-05-02.txt")).text();
+  expect(day).toContain("(Тима)");
+  expect(day).toContain("(Новости Мира)");
+  expect(day).toContain("(переслано)");
+  expect(all).not.toContain("Посторонний Контакт");
+  expect(all).not.toContain("Скрытый Автор");
+  expect(all).not.toContain("Контакт Семь");
+});
+
+test("a private chat title is a contact name and stays out", async () => {
+  const personal = join(out, "personal.json");
+  await Bun.write(
+    personal,
+    JSON.stringify({
+      ...fixture,
+      type: "personal_chat",
+      name: "Контакт Девять",
+    }),
+  );
+  const target = join(out, "folder");
+  await prepareImport(personal, target, { names: {} });
+  const instructions = await Bun.file(join(target, "INSTRUCTIONS.md")).text();
+  expect(instructions).not.toContain("Контакт Девять");
+});
+
+test("resolving names fails loudly when nothing resolves", async () => {
+  const lines: string[] = [];
+  const log = (line: string) => lines.push(line);
+  await expect(
+    resolveNamesChecked("-1", [7, 8], {
+      token: "1:topsecret",
+      fetch: fakeBotApi({}),
+      log,
+    }),
+  ).rejects.toThrow(/ни одно имя/);
+  expect(lines.join("\n")).not.toContain("topsecret");
+  await resolveNamesChecked("-1", [7, 8], {
+    token: "1:topsecret",
+    fetch: fakeBotApi({ 7: { first_name: "Тима" } }),
+    log,
+  });
+  expect(lines.join("\n")).toContain("1 из 2");
+  expect(lines.join("\n")).not.toContain("topsecret");
 });

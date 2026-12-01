@@ -31,7 +31,14 @@
       "from": "Контакт Восемь",
       "from_id": "user8",
       "reply_to_message_id": 2,
-      "text": ["смотри ", { "type": "link", "text": "ссылку" }, " тут"],
+      "text": [
+        "смотри ",
+        {
+          "type": "link",
+          "text": "ссылку"
+        },
+        " тут"
+      ],
       "edited_unixtime": "1777626400"
     },
     {
@@ -87,7 +94,8 @@
       "reply_to_message_id": 77,
       "reply_to_peer_id": "channel999",
       "forwarded_from": "Контакт Семь",
-      "text": null
+      "text": null,
+      "forwarded_from_id": "user7"
     },
     {
       "id": 9,
@@ -107,8 +115,41 @@
       "date_unixtime": "1777716180",
       "from": "Контакт Семь",
       "from_id": "user7",
-      "poll": { "question": "Куда идем?", "closed": false, "answers": [] },
+      "poll": {
+        "question": "Куда идем?",
+        "closed": false,
+        "answers": []
+      },
       "text": ""
+    },
+    {
+      "id": 11,
+      "type": "message",
+      "date_unixtime": "1777716240",
+      "from": "Контакт Семь",
+      "from_id": "user7",
+      "forwarded_from": "Новости Мира",
+      "forwarded_from_id": "channel77",
+      "text": "глянь"
+    },
+    {
+      "id": 12,
+      "type": "message",
+      "date_unixtime": "1777716300",
+      "from": "Контакт Восемь",
+      "from_id": "user8",
+      "forwarded_from": "Посторонний Контакт",
+      "forwarded_from_id": "user99",
+      "text": "ого"
+    },
+    {
+      "id": 13,
+      "type": "message",
+      "date_unixtime": "1777716360",
+      "from": "Контакт Восемь",
+      "from_id": "user8",
+      "forwarded_from": "Скрытый Автор",
+      "text": "и это"
     }
   ]
 }

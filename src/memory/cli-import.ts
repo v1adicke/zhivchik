@@ -1,4 +1,4 @@
-import { resolveExportNames, type ExportName } from "./import/names";
+import { resolveNamesChecked, type ExportName } from "./import/names";
 import { prepareImport, readTelegramExport } from "./import/prepare";
 
 const USAGE =
@@ -49,7 +49,10 @@ async function main(args: string[]): Promise<void> {
     : {};
 
   const names: Record<number, ExportName> = token
-    ? await resolveExportNames(parsed.chatId, ids, { token })
+    ? await resolveNamesChecked(parsed.chatId, ids, {
+        token,
+        log: console.log,
+      })
     : {};
   for (const [id, name] of Object.entries(overrides)) {
     names[Number(id)] = { ...names[Number(id)], name };

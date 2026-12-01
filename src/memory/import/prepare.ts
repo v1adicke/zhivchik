@@ -34,18 +34,18 @@ export async function prepareImport(
     (await readTelegramExport(exportPath, { botId: opts.botId }));
 
   const nameOf = (id: number) => opts.names[id]?.name ?? unknownName(id);
-  const exportNames = new Map(parsed.participants.map((p) => [p.name, p.id]));
+  const participantIds = new Set(parsed.participants.map((p) => p.id));
   const messages = parsed.messages.map((message) => {
     const id = message.fromId;
-    const forwardedFrom = message.forward && exportNames.get(message.forward);
+    const forwardedId = parsed.forwardedFromUser[message.id];
     return {
       ...message,
       from: id === undefined ? message.from : nameOf(id),
       username: id === undefined ? undefined : opts.names[id]?.username,
       forward:
-        forwardedFrom === undefined
-          ? message.forward
-          : (forwardedFrom && nameOf(forwardedFrom)) || message.forward,
+        forwardedId !== undefined && participantIds.has(forwardedId)
+          ? nameOf(forwardedId)
+          : message.forward,
     };
   });
 
@@ -84,7 +84,7 @@ export async function prepareImport(
   await Bun.write(
     join(outDir, "INSTRUCTIONS.md"),
     renderImportInstructions({
-      chatTitle: parsed.title,
+      chatTitle: parsed.type === "private" ? "личный чат" : parsed.title,
       forgets: opts.forgets ?? [],
     }),
   );
