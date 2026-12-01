@@ -546,16 +546,24 @@ export function detectMentions(
     .map((item) => item.ref);
 }
 
+/** Журнал упоминаний не стоит ответа: ошибка только пишется в лог. */
 export function recordMentions(
   chatId: number | string,
   block: MemoryBlock,
   replyText: string,
   at: Date,
 ): void {
-  const insert = getMemoryDb().query(
-    "INSERT INTO mentions (chat_id, ref, at) VALUES (?, ?, ?)",
-  );
-  for (const ref of detectMentions(block, replyText)) {
-    insert.run(String(chatId), ref, at.getTime());
+  try {
+    const insert = getMemoryDb().query(
+      "INSERT INTO mentions (chat_id, ref, at) VALUES (?, ?, ?)",
+    );
+    for (const ref of detectMentions(block, replyText)) {
+      insert.run(String(chatId), ref, at.getTime());
+    }
+  } catch (error) {
+    console.error(
+      `[memory] чат ${chatId}: упоминания не записались:`,
+      error instanceof Error ? error.message : error,
+    );
   }
 }

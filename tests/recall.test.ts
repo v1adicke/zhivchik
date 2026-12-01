@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { getConfig, setConfig } from "../src/config";
 import {
   EMBED_TIMEOUT_MS,
@@ -616,6 +616,24 @@ test("recall stays fast on a big chat", async () => {
   expect(performance.now() - started).toBeLessThan(200);
   expect(block.items.length).toBeGreaterThan(0);
 }, 30_000);
+
+test("a failing mention log never breaks the reply", () => {
+  getMemoryDb().run("DROP TABLE mentions");
+  const errors = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect(() =>
+      recordMentions(
+        1,
+        blockWith({ ref: "lore:1", triggers: ["пельмень"] }),
+        "опять пельмени",
+        now,
+      ),
+    ).not.toThrow();
+    expect(errors).toHaveBeenCalled();
+  } finally {
+    errors.mockRestore();
+  }
+});
 
 test("mentions are detected by triggers and quotes", () => {
   expect(

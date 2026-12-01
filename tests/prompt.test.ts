@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { buildMessages } from "../src/ai/prompt";
 import {
   buildSystemPrompt,
@@ -10,6 +10,7 @@ import { buildChatContext, type ChatContext } from "../src/context";
 import {
   closeMemoryDb,
   digestBlock,
+  getMemoryDb,
   openMemoryDb,
   rememberMessage,
   writeSleep,
@@ -305,6 +306,29 @@ test("recall hears the message the target replies to", async () => {
       "жарили шашлык",
     ]);
   } finally {
+    closeMemoryDb();
+  }
+});
+
+test("a failing recall still gives a reply context, just without memory", async () => {
+  setConfig(testConfig());
+  openMemoryDb(":memory:");
+  const errors = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    writeSleep(1, sampleWrite(), meta());
+    rememberMessage(1, msg({ id: 1, fromId: 7, text: "опять пельмени" }));
+    getMemoryDb().run("DROP TABLE mentions");
+    const context = await buildChatContext({
+      chatId: 1,
+      targetMessageId: 1,
+      query: "опять пельмени",
+      mode: "reply",
+    });
+    expect(context.transcript.map((message) => message.id)).toEqual([1]);
+    expect(context.memory).toBeUndefined();
+    expect(errors.mock.calls.flat().join(" ")).toContain("mentions");
+  } finally {
+    errors.mockRestore();
     closeMemoryDb();
   }
 });
