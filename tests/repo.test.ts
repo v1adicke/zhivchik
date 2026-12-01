@@ -138,3 +138,72 @@ test("the project has a license and a changelog", async () => {
   expect(await read("LICENSE")).toContain("MIT License");
   expect(await read("CHANGELOG.md")).toContain("## 1.0.0");
 });
+
+type Def = {
+  type: string;
+  shape?: Record<string, { _zod: { def: Def } }>;
+  innerType?: { _zod: { def: Def } };
+  element?: { _zod: { def: Def } };
+  valueType?: { _zod: { def: Def } };
+};
+
+function schemaKeys(def: Def): string[] {
+  if (def.shape) {
+    return Object.entries(def.shape).flatMap(([key, value]) => [
+      key,
+      ...schemaKeys(value._zod.def),
+    ]);
+  }
+  const inner = def.innerType ?? def.element ?? def.valueType;
+  return inner ? schemaKeys(inner._zod.def) : [];
+}
+
+test("the config guide covers every bot.yaml field", async () => {
+  const { botFileSchema } = await import("../src/config/schema");
+  const guide = await read("CONFIG.md");
+  const keys = new Set(
+    schemaKeys((botFileSchema as unknown as { _zod: { def: Def } })._zod.def),
+  );
+  const missing = [...keys].filter((key) => !guide.includes(`\`${key}\``));
+  expect(missing).toEqual([]);
+});
+
+test("every env var the code reads is documented", async () => {
+  const docs = (
+    await Promise.all(
+      ["README.md", "DEPLOY.md", "CONFIG.md", "CONTRIBUTING.md"].map(read),
+    )
+  ).join("\n");
+  const glob = new Bun.Glob("src/**/*.ts");
+  const vars = new Set<string>();
+  for await (const file of glob.scan(".")) {
+    for (const match of (await read(file)).matchAll(
+      /process\.env\.([A-Z_]+)/g,
+    )) {
+      vars.add(match[1]!);
+    }
+  }
+  expect([...vars].filter((name) => !docs.includes(name))).toEqual([]);
+});
+
+test("contributing explains checks, commits and releases", async () => {
+  const guide = await read("CONTRIBUTING.md");
+  for (const text of [
+    "bun install",
+    "bun run typecheck",
+    "bun run lint",
+    "bun run format:check",
+    "bun test",
+    "Conventional Commits",
+    "git tag v",
+    "CHANGELOG.md",
+  ]) {
+    expect(guide).toContain(text);
+  }
+});
+
+test("readme links the config and contributing guides", async () => {
+  const readme = await read("README.md");
+  expect(readme).toContain("(CONFIG.md)");
+  expect(readme).toContain("(CONTRIBUTING.md)");
+});

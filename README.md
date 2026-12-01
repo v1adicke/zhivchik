@@ -28,7 +28,7 @@
 | `core.md`       | свои базовые правила вместо встроенных, если в `bot.yaml` стоит `core_rules: file` |
 | `stickers.json` | стартовые стикеры                                                                  |
 
-Пример лежит в `config.example/`. Какой промпт получит модель, покажет `bun run prompt:preview config`.
+Пример лежит в `config.example/`, все поля и форматы описаны в [CONFIG.md](CONFIG.md). Какой промпт получит модель, покажет `bun run prompt:preview config`.
 
 ## Команды
 
@@ -50,6 +50,6 @@
 
 Бот говорит только по-русски.
 
-Сервер, обновления и бэкапы описаны в [DEPLOY.md](DEPLOY.md).
+Сервер, обновления и бэкапы описаны в [DEPLOY.md](DEPLOY.md). Как помочь с движком, написано в [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Лицензия [MIT](LICENSE).
