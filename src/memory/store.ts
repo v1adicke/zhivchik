@@ -417,7 +417,10 @@ export function undoLastSleep(chatId: number | string): boolean {
         [id, key],
       );
     }
-    db.run("UPDATE notes SET processed_by = NULL WHERE processed_by = ?", [id]);
+    db.run(
+      "UPDATE notes SET processed_by = NULL WHERE processed_by = ? AND chat_id = ?",
+      [id, key],
+    );
     db.run("DELETE FROM sleeps WHERE id = ?", [id]);
   })();
   return true;
@@ -530,13 +533,11 @@ export function forgetList(
   }));
 }
 
-const dayOf = (date: Date): string => date.toISOString().slice(0, 10);
-
 /** Чем выше rank, тем лучше: это инвертированный bm25 с весами колонок. */
 export function searchEpisodes(
   chatId: number | string,
   terms: string[],
-  opts?: { from?: Date; to?: Date; limit?: number },
+  opts?: { fromDay?: string; toDay?: string; limit?: number },
 ): { episode: Episode; rank: number }[] {
   const query = matchQuery(terms);
   if (!query) {
@@ -556,8 +557,8 @@ export function searchEpisodes(
     .all(
       query,
       chatKey(chatId),
-      opts?.from ? dayOf(opts.from) : "",
-      opts?.to ? dayOf(opts.to) : "9999-12-31",
+      opts?.fromDay ?? "",
+      opts?.toDay ?? "9999-12-31",
       opts?.limit ?? 10,
     ) as (EpisodeRow & { rank: number })[];
   return rows.map((row) => ({ episode: episodeFromRow(row), rank: row.rank }));

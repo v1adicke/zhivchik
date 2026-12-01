@@ -132,7 +132,7 @@ test("episode search honours the date range", () => {
     meta({ toMessageId: 10 }),
   );
   const found = searchEpisodes(1, searchTerms("пельмени"), {
-    from: new Date("2026-11-01"),
+    fromDay: "2026-11-01",
   });
   expect(found.map((f) => f.episode.date)).toEqual(["2026-11-20"]);
 });
@@ -208,6 +208,35 @@ test("fuzzy matching does not pull in unrelated messages", () => {
     [],
   );
   expect(resolvePeople(1, "ок")).toEqual([]);
+});
+
+test("fuzzy matching ignores rhymes and exact hits", () => {
+  const names = ["Женя", "Рома", "Саша", "Маша", "Аня", "Ваня"];
+  names.forEach((from, i) =>
+    seedTelegramAliases(1, msg({ id: i + 1, fromId: 100 + i, from })),
+  );
+  const who = (text: string) =>
+    resolvePeople(1, text).map((id) => names[id - 100]);
+
+  expect(who("дай меня")).toEqual([]);
+  expect(who("я дома")).toEqual([]);
+  expect(who("наша очередь")).toEqual([]);
+  expect(who("Саша придет?")).toEqual(["Саша"]);
+  expect(who("Ваня пришел")).toEqual(["Ваня"]);
+  expect(who("сашаня видел")).toEqual(["Саша"]);
+});
+
+test("undo never reopens notes of another chat or of a cleared sleep", () => {
+  const other = addNote({ chatId: 2, kind: "remember", text: "чужая" });
+  writeSleep(2, { ...emptyWrite(), notesDone: [other.id] }, meta());
+  const old = addNote({ chatId: 1, kind: "remember", text: "старая" });
+  writeSleep(1, { ...emptyWrite(), notesDone: [old.id] }, meta());
+  clearDerived(1);
+
+  writeSleep(1, emptyWrite(), meta());
+  undoLastSleep(1);
+  expect(pendingNotes(2)).toEqual([]);
+  expect(pendingNotes(1)).toEqual([]);
 });
 
 test("aliases of one chat do not resolve in another", () => {

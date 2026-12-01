@@ -4,6 +4,7 @@ import { getMemoryDb } from "./db";
 
 const TRIGRAM_MIN_LETTERS = 4;
 const TRIGRAM_MIN_SIMILARITY = 0.5;
+const TRIGRAM_MIN_ALIAS_LETTERS = 4;
 
 type AliasKind = "name" | "part" | "username" | "nick";
 type AliasRow = { person_id: number; norm: string };
@@ -93,6 +94,7 @@ export function resolvePeople(chatId: number | string, text: string): number[] {
   const db = getMemoryDb();
   const key = String(chatId);
   const found = new Set<number>();
+  const exactStems = new Set<string>();
 
   const stems = new Set(indexTerms(text).split(" "));
   const rows = db
@@ -102,12 +104,14 @@ export function resolvePeople(chatId: number | string, text: string): number[] {
     const aliasStems = indexTerms(row.norm).split(" ").filter(Boolean);
     if (aliasStems.length && aliasStems.every((stem) => stems.has(stem))) {
       found.add(row.person_id);
+      aliasStems.forEach((stem) => exactStems.add(stem));
     }
   }
 
   const fragments = new Set(
     (normalizeText(text).match(/\p{L}+/gu) ?? []).filter(
-      (word) => word.length >= TRIGRAM_MIN_LETTERS,
+      (word) =>
+        word.length >= TRIGRAM_MIN_LETTERS && !exactStems.has(indexTerms(word)),
     ),
   );
   for (const fragment of fragments) {
@@ -122,7 +126,13 @@ export function resolvePeople(chatId: number | string, text: string): number[] {
       )
       .all(query, key) as AliasRow[];
     for (const row of candidates) {
-      if (similarity(fragment, row.norm) >= TRIGRAM_MIN_SIMILARITY) {
+      // Общее начало отсекает рифмы вроде «меня»/«женя»: опечатка в конце
+      // или обрывок слова его сохраняют.
+      if (
+        row.norm.length >= TRIGRAM_MIN_ALIAS_LETTERS &&
+        row.norm.slice(0, 3) === fragment.slice(0, 3) &&
+        similarity(fragment, row.norm) >= TRIGRAM_MIN_SIMILARITY
+      ) {
         found.add(row.person_id);
       }
     }

@@ -185,7 +185,7 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX forgets_chat ON forgets (chat_id);
 
   CREATE TABLE sleeps (
-    id INTEGER PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     chat_id TEXT NOT NULL,
     kind TEXT NOT NULL,
     started_at TEXT NOT NULL,
