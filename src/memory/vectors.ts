@@ -3,6 +3,11 @@ import { getConfig } from "../config";
 import { getEmbeddingModel } from "../ai/model-registry";
 import { getMemoryDb } from "./db";
 import { getEpisode, getLoreItem } from "./store";
+import {
+  invalidateVectorCache,
+  vectorCache,
+  type CachedVectors,
+} from "./vector-cache";
 
 export const EMBED_DIMS = 1024;
 export const EMBED_TIMEOUT_MS = 400;
@@ -13,14 +18,6 @@ export type EmbedFn = (
   texts: string[],
   signal?: AbortSignal,
 ) => Promise<Float32Array[]>;
-
-type CachedVectors = {
-  model: string;
-  refs: string[];
-  vectors: Float32Array[];
-};
-
-const cache = new Map<string, CachedVectors>();
 
 function modelName(): string {
   const { provider, model } = getConfig().serviceModels.embedding;
@@ -118,7 +115,7 @@ export async function embedItems(
       );
     });
   })();
-  cache.delete(key);
+  invalidateVectorCache(key);
   return items.length;
 }
 
@@ -150,7 +147,7 @@ export async function embedQuery(
 
 function loadVectors(chatId: string): CachedVectors {
   const model = modelName();
-  const cached = cache.get(chatId);
+  const cached = vectorCache.get(chatId);
   if (cached?.model === model) {
     return cached;
   }
@@ -170,7 +167,7 @@ function loadVectors(chatId: string): CachedVectors {
         ),
     ),
   };
-  cache.set(chatId, loaded);
+  vectorCache.set(chatId, loaded);
   return loaded;
 }
 

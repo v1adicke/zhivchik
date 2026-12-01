@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { indexTerms } from "../text-search";
 import { getMemoryDb } from "./db";
 import { addAlias, personName } from "./people";
+import { invalidateVectorCache } from "./vector-cache";
 import type {
   CardLine,
   CloseReason,
@@ -391,6 +392,14 @@ export function undoLastSleep(chatId: number | string): boolean {
   db.transaction(() => {
     const id = sleep.id;
     db.run(
+      `DELETE FROM vectors WHERE chat_id = ?2 AND (
+         (ref LIKE 'episode:%' AND CAST(substr(ref, 9) AS INTEGER) IN
+           (SELECT id FROM episodes WHERE created_by = ?1 AND chat_id = ?2))
+         OR (ref LIKE 'lore:%' AND CAST(substr(ref, 6) AS INTEGER) IN
+           (SELECT id FROM lore WHERE created_by = ?1 AND chat_id = ?2)))`,
+      [id, key],
+    );
+    db.run(
       `DELETE FROM episodes_fts WHERE rowid IN
          (SELECT id FROM episodes WHERE created_by = ?1 AND chat_id = ?2)`,
       [id, key],
@@ -423,6 +432,7 @@ export function undoLastSleep(chatId: number | string): boolean {
     );
     db.run("DELETE FROM sleeps WHERE id = ?", [id]);
   })();
+  invalidateVectorCache(key);
   return true;
 }
 
@@ -452,11 +462,13 @@ export function clearDerived(
     ]) {
       db.run(`DELETE FROM ${table} WHERE chat_id = ?`, [key]);
     }
+    db.run("DELETE FROM vectors WHERE chat_id = ?", [key]);
     db.run("DELETE FROM aliases WHERE chat_id = ? AND origin = 'sleep'", [key]);
     if (!opts?.keepForgets) {
       db.run("DELETE FROM forgets WHERE chat_id = ?", [key]);
     }
   })();
+  invalidateVectorCache(key);
 }
 
 export function activeCard(

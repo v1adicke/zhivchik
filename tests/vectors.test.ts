@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { getConfig, setConfig } from "../src/config";
 import {
+  clearDerived,
   closeMemoryDb,
   embedItems,
   embedMissing,
@@ -9,6 +10,7 @@ import {
   getMemoryDb,
   openMemoryDb,
   searchVectors,
+  undoLastSleep,
   writeSleep,
 } from "../src/memory";
 import { testConfig } from "./helpers";
@@ -104,4 +106,29 @@ test("an api error writes nothing and does not throw", async () => {
     }),
   ).toBe(0);
   expect(getMemoryDb().query("SELECT * FROM vectors").all()).toEqual([]);
+});
+
+test("clearDerived drops the vectors of the chat", async () => {
+  seedEpisodes();
+  await embedItems(1, ["episode:1", "episode:2"], fakeEmbed);
+  const query = (await fakeEmbed(["пельмени"]))[0]!;
+  expect(searchVectors(1, query, 5)).toHaveLength(2);
+  clearDerived(1);
+  expect(searchVectors(1, query, 5)).toEqual([]);
+});
+
+test("undoLastSleep drops the vectors of what it removed", async () => {
+  writeSleep(1, writeWithEpisodes([{ tags: ["кино"] }]), meta());
+  writeSleep(
+    1,
+    writeWithEpisodes([{ tags: ["пельмени"] }]),
+    meta({ fromMessageId: 2, toMessageId: 5 }),
+  );
+  await embedItems(1, ["episode:1", "episode:2"], fakeEmbed);
+  const query = (await fakeEmbed(["пельмени кино"]))[0]!;
+  expect(searchVectors(1, query, 5)).toHaveLength(2);
+  undoLastSleep(1);
+  expect(searchVectors(1, query, 5).map((hit) => hit.ref)).toEqual([
+    "episode:1",
+  ]);
 });
