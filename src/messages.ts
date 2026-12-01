@@ -1,7 +1,7 @@
 import type { PhotoSize, Sticker } from "@grammyjs/types";
 import { askChatStream } from "./ai/chat";
 import { describeImage } from "./ai/describe-image";
-import { supportsSmartFeatures, supportsVision } from "./ai/model-registry";
+import { supportsVision } from "./ai/model-registry";
 import { buildChatContext } from "./context";
 import { rememberMessage, resetChatContext } from "./memory";
 import { getSessionModelId, toSavedMessage } from "./session";
@@ -227,18 +227,17 @@ export async function handleMessage(ctx: MyContext): Promise<void> {
       .trim();
 
     const modelId = getSessionModelId(ctx.session);
-    const smart = supportsSmartFeatures(modelId);
     const vision = supportsVision(modelId);
-    const repliedSticker =
-      smart && repliedMessage ? repliedMessage.sticker : undefined;
+    const repliedSticker = repliedMessage?.sticker;
     const stickerSummary = repliedSticker
       ? getStickerSummary(repliedSticker)
       : undefined;
     const userName = userMessage.from?.first_name || "Пользователь";
 
-    const currentPhoto = smart ? getLargestPhoto(userMessage.photo) : null;
-    const repliedPhoto =
-      smart && repliedMessage ? getLargestPhoto(repliedMessage.photo) : null;
+    const currentPhoto = getLargestPhoto(userMessage.photo);
+    const repliedPhoto = repliedMessage
+      ? getLargestPhoto(repliedMessage.photo)
+      : null;
     const photos = [currentPhoto, repliedPhoto].filter(
       (photo): photo is PhotoSize => photo != null,
     );
@@ -272,12 +271,10 @@ export async function handleMessage(ctx: MyContext): Promise<void> {
         targetMessageId: userMessage.message_id,
         query: userMessageText,
       }),
-      smart
-        ? selectStickerCandidates({
-            query: userMessageText,
-            limit: STICKER_CANDIDATE_LIMIT,
-          })
-        : null,
+      selectStickerCandidates({
+        query: userMessageText,
+        limit: STICKER_CANDIDATE_LIMIT,
+      }),
     ]);
     context.target ??= toSavedMessage(userMessage, { botId: ctx.me.id });
 

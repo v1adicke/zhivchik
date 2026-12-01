@@ -184,10 +184,6 @@ export function getChatModelCapabilities(
   );
 }
 
-export function supportsSmartFeatures(modelId: unknown): boolean {
-  return getChatModelCapabilities(modelId).smart;
-}
-
 /** Умеет ли модель вызывать тулы. Без этого промпт про них молчит. */
 export function supportsTools(modelId: unknown): boolean {
   return getChatModelCapabilities(modelId).tools;

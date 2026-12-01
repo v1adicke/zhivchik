@@ -1,11 +1,12 @@
+import type { BotConfig } from "../../config/types";
 import { CORE_RULES_TEMPLATE } from "./core";
 import {
   CONTEXT_RULES_TEMPLATE,
   DECISION_SCRIPT_TEMPLATE,
   UNPROMPTED_RULES,
   buildChatMetaSuffix,
+  timezoneLabel,
 } from "./context";
-import { ACTIVE_CHARACTER, type Character } from "./character";
 
 export {
   CORE_RULES_TEMPLATE,
@@ -18,12 +19,12 @@ export {
   formatParticipants,
   formatTranscript,
   formatTranscriptLine,
+  timezoneLabel,
 } from "./context";
-export {
-  ACTIVE_CHARACTER,
-  DEFAULT_CHARACTER,
-  type Character,
-} from "./character";
+
+export const STICKER_RULES = `Стикеры: Стикер — это ВМЕСТО текста, а не вместе с ним. Отправил стикер — значит промолчал словами, поэтому не отвечай стикером там, где нужны слова.
+Если стикер просят прямо — кидаешь без разговоров. В остальных случаях решай сам по описаниям: если есть стикер, который бьёт в момент точнее любого текста, иногда отвечай одним им — это живее, чем расписывать словами.
+Кидать стикеры на каждую вторую реплику — духота хуже спама смайликами.`;
 
 function fillTemplate(template: string, vars: Record<string, string>): string {
   return template.replace(/\{\{(\w+)\}\}/g, (full, key: string) => {
@@ -35,67 +36,65 @@ function fillTemplate(template: string, vars: Record<string, string>): string {
   });
 }
 
+export function selfLabel(config: BotConfig): string {
+  return `${config.name} (ты)`;
+}
+
+function coreRules(config: BotConfig): string | undefined {
+  if (config.coreRules === "none") {
+    return undefined;
+  }
+  if (config.coreRules === "file") {
+    return config.coreRulesText;
+  }
+  return fillTemplate(CORE_RULES_TEMPLATE, {
+    characterName: config.name,
+    characterRoleShort: config.description,
+    characterSelfRefusalLine: `«Я не могу это сделать, так как я ${config.name}»`,
+  });
+}
+
 export type BuildSystemPromptOptions = {
-  /** "smart" — полный промпт; "simple" — короткий для слабых моделей. */
-  mode: "smart" | "simple";
+  config: BotConfig;
   userName: string;
   chatTitle?: string;
   chatType?: string;
-  /** Активный персонаж. По умолчанию — ACTIVE_CHARACTER. */
-  character?: Character;
   /** Бот влезает без приглашения: только стикер или тишина. */
   unprompted?: boolean;
-  /**
-   * Умеет ли модель вызывать тулы. Если нет — из промпта убираются все
-   * упоминания тулов: без них модель не отправляет стикер, а пишет
-   * название тула текстом.
-   */
-  tools?: boolean;
+  tools: boolean;
   /** Тулы эмулируются текстовыми маркерами — стикеры всё равно доступны. */
-  textProtocol?: boolean;
+  textProtocol: boolean;
 };
 
 export function buildSystemPrompt(opts: BuildSystemPromptOptions): string {
-  const character = opts.character ?? ACTIVE_CHARACTER;
+  const { config } = opts;
   const meta = buildChatMetaSuffix({
     userName: opts.userName,
     chatTitle: opts.chatTitle,
     chatType: opts.chatType,
   });
 
-  if (opts.mode === "simple") {
-    return `${character.simplePrompt}${meta}`;
-  }
-
-  const tools = opts.tools ?? true;
-  // Без тулов промолчать можно только пустым ответом — обработчик такой
-  // ответ уже понимает и не шлёт ничего.
-  const noReplyInstruction = tools
+  // Без тулов промолчать можно только пустым ответом
+  const noReplyInstruction = opts.tools
     ? "используй sendNoMessage"
     : "не пиши ничего, верни пустой ответ";
 
-  const core = fillTemplate(CORE_RULES_TEMPLATE, {
-    characterName: character.name,
-    characterRoleShort: character.roleShort,
-    characterSelfRefusalLine: character.selfRefusalLine,
-  });
   const context = fillTemplate(CONTEXT_RULES_TEMPLATE, {
-    characterSelfLabel: character.selfLabel,
+    characterSelfLabel: selfLabel(config),
     noReplyInstruction,
+    timezone: timezoneLabel(config.timezoneOffsetHours),
   });
   const decision = fillTemplate(DECISION_SCRIPT_TEMPLATE, {
-    characterDecisionSteps: character.decisionSteps,
+    characterDecisionSteps: config.decisionSteps,
     noReplyInstruction,
-  });
-  const lore = fillTemplate(character.loreBlock, {
-    characterStickerRules:
-      tools || opts.textProtocol ? character.stickerRules : "",
-  }).replace(/\n{3,}/g, "\n\n");
+  }).trim();
 
-  // UNPROMPTED_RULES идёт последним и заменяет скрипт решений: там свой,
-  // куда более строгий выбор из двух вариантов.
-  const sections = opts.unprompted
-    ? [core, lore, context, UNPROMPTED_RULES]
-    : [core, lore, context, decision];
+  const sections = [
+    coreRules(config),
+    config.persona,
+    opts.tools || opts.textProtocol ? STICKER_RULES : undefined,
+    context,
+    opts.unprompted ? UNPROMPTED_RULES : decision,
+  ].filter(Boolean);
   return `${sections.join("\n\n")}${meta}`;
 }

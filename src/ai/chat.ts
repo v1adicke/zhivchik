@@ -7,12 +7,12 @@ import {
 } from "../tools";
 import {
   getChatModel,
-  supportsSmartFeatures,
   supportsTools,
   unpromptedModel,
   UNPROMPTED_MODEL_ID,
   type ChatModelId,
 } from "./model-registry";
+import { getConfig } from "../config";
 import { buildMessages, type PromptImage } from "./prompt";
 import type { ChatContext } from "../context";
 import {
@@ -99,22 +99,18 @@ export async function* askChatStream({
   chatType,
   unprompted,
 }: AskChatParams): AsyncGenerator<string> {
-  // Незваный стикер идёт своей дешёвой моделью и не зависит от выбора
-  // в /settings: тулы там нужны всегда, иначе стикер нечем отправить.
-  const smartFeaturesEnabled = unprompted || supportsSmartFeatures(modelId);
   // Эндпоинт может не уметь тулы: тогда он вместо вызова возвращает его
   // пересказ текстом. Таким моделям не даём ни тулов, ни упоминаний о них.
   const toolsEnabled = unprompted || supportsTools(modelId);
   // Модель без тулов просит действия текстовыми маркерами. Разобрать их
   // можно только по целому ответу, поэтому такой ответ не стримим.
-  const textProtocol =
-    smartFeaturesEnabled && !toolsEnabled && telegramToolContext != null;
+  const textProtocol = !toolsEnabled && telegramToolContext != null;
   const messages = buildMessages({
+    config: getConfig(),
     userName,
     userMessage,
     context,
-    images: smartFeaturesEnabled ? images : undefined,
-    useSmartPrompt: smartFeaturesEnabled,
+    images,
     chatTitle,
     chatType,
     unprompted,
@@ -124,7 +120,7 @@ export async function* askChatStream({
       : undefined,
   });
   const tools =
-    telegramToolContext && smartFeaturesEnabled && toolsEnabled
+    telegramToolContext && toolsEnabled
       ? createTelegramTools({
           ...telegramToolContext,
           mode: unprompted ? "unprompted" : "invited",
@@ -146,7 +142,6 @@ export async function* askChatStream({
       recordOutputs: shouldRecordAiTelemetryOutputs(),
       metadata: {
         modelId: unprompted ? UNPROMPTED_MODEL_ID : (modelId ?? "default"),
-        smartFeaturesEnabled,
         chatType: chatType ?? "unknown",
         hasImages: Boolean(images?.length),
         hasTools: Boolean(tools),

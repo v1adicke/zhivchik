@@ -1,14 +1,14 @@
 import type { ModelMessage } from "ai";
+import type { BotConfig } from "../config/types";
 import type { ChatContext } from "../context";
 import type { StickerEntry } from "../stickers/library";
 import { buildTextProtocolPrompt } from "../tools";
 import {
-  ACTIVE_CHARACTER,
   buildSystemPrompt,
   formatParticipants,
   formatTranscript,
   formatTranscriptLine,
-  type Character,
+  selfLabel,
 } from "./prompts";
 
 export type PromptImage = {
@@ -19,68 +19,51 @@ export type PromptImage = {
 export { formatTranscript, formatTranscriptLine };
 
 export function buildMessages({
+  config,
   userName,
   userMessage,
   context,
   images,
-  useSmartPrompt,
   chatTitle,
   chatType,
-  character = ACTIVE_CHARACTER,
   unprompted,
   tools,
   stickerCandidates,
 }: {
+  config: BotConfig;
   userName: string;
   userMessage: string;
   context?: ChatContext;
   images?: PromptImage[];
-  useSmartPrompt?: boolean;
   chatTitle?: string;
   chatType?: string;
-  character?: Character;
   unprompted?: boolean;
-  tools?: boolean;
+  tools: boolean;
   /** Кандидаты для текстового протокола: у моделей без тулов списка больше негде взять. */
   stickerCandidates?: StickerEntry[];
 }): ModelMessage[] {
   const msgs: ModelMessage[] = [];
   // Тулов у модели нет, но действия ей всё равно доступны — маркерами.
-  const textProtocolEnabled = Boolean(useSmartPrompt && !tools);
+  const textProtocol = !tools;
 
   msgs.push({
     role: "system",
     content: buildSystemPrompt({
-      mode: useSmartPrompt ? "smart" : "simple",
+      config,
       userName,
       chatTitle,
       chatType,
-      character,
       unprompted,
       tools,
-      textProtocol: textProtocolEnabled,
+      textProtocol,
     }),
   });
 
-  if (textProtocolEnabled) {
+  if (textProtocol) {
     msgs.push({
       role: "system",
       content: buildTextProtocolPrompt(stickerCandidates ?? []),
     });
-  }
-
-  if (!useSmartPrompt) {
-    // Слабые модели не тянут структурированный контекст — просто
-    // подкладываем предыдущие реплики как обычные сообщения.
-    for (const message of context?.transcript ?? []) {
-      const trimmed = (message.text ?? "").trim();
-      if (trimmed) {
-        msgs.push({ role: "user", content: trimmed });
-      }
-    }
-
-    msgs.push(buildUserMessage(userMessage, images));
-    return msgs;
   }
 
   if (context?.facts.length) {
@@ -106,7 +89,7 @@ export function buildMessages({
       role: "system",
       content: `[ИЗ АРХИВА ЧАТА — старые сообщения по теме, НЕ отвечай на них, это просто напоминание о прошлом]\n${formatTranscript(
         context.recalled,
-        character.selfLabel,
+        selfLabel(config),
       )}`,
     });
   }
@@ -116,7 +99,7 @@ export function buildMessages({
       role: "system",
       content: `[ТРАНСКРИПТ ЧАТА — фон ситуации, НЕ отвечай на эти сообщения, только используй для понимания контекста]\n${formatTranscript(
         context.transcript,
-        character.selfLabel,
+        selfLabel(config),
       )}`,
     });
 
@@ -125,7 +108,7 @@ export function buildMessages({
         role: "system",
         content: `[TARGET MESSAGE — на это сообщение нужно решить, как реагировать]\n${formatTranscriptLine(
           context.target,
-          character.selfLabel,
+          selfLabel(config),
         )}`,
       });
     }
