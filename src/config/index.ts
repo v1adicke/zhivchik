@@ -62,7 +62,14 @@ export async function updateSettings(patch: BotSettings): Promise<BotConfig> {
       : {}),
     ...(patch.serviceModels
       ? {
-          serviceModels: { ...settings.serviceModels, ...patch.serviceModels },
+          serviceModels: {
+            ...settings.serviceModels,
+            ...patch.serviceModels,
+            tts: {
+              ...settings.serviceModels?.tts,
+              ...patch.serviceModels.tts,
+            },
+          },
         }
       : {}),
   };

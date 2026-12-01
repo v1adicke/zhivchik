@@ -128,3 +128,14 @@ test("provider keys are checked by initConfig, not loadConfig", async () => {
     /TEST_MISSING_KEY/,
   );
 });
+
+test("tts model and voice from /setup are kept together", async () => {
+  const dir = await writeConfigDir({});
+  await initConfig(dir, join(dir, "settings.json"));
+  await updateSettings({ serviceModels: { tts: { model: "x/tts" } } });
+  await updateSettings({ serviceModels: { tts: { voice: "Kore" } } });
+  expect(getConfig().serviceModels.tts).toEqual({
+    model: "x/tts",
+    voice: "Kore",
+  });
+});
