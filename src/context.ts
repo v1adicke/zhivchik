@@ -65,22 +65,22 @@ function messageText(message: SavedMessage): string {
   return [message.text, message.media].filter(Boolean).join(" ");
 }
 
-/** Последние реплики и родитель target: без них «а ты что думаешь?» ни о чем. */
-function recentTexts(
+/** Родитель target задает тему, последние реплики только помогают ранжировать. */
+function recallContext(
   transcript: SavedMessage[],
   targetMessageId: number,
-): string[] {
+): { parent?: string; recent: string[] } {
   const target = transcript.find((message) => message.id === targetMessageId);
-  const picked = transcript
-    .filter((message) => message.id !== targetMessageId)
-    .slice(-RECALL_RECENT);
   const parent = transcript.find(
     (message) => message.id === target?.replyToMessageId,
   );
-  if (parent && !picked.includes(parent)) {
-    picked.unshift(parent);
-  }
-  return picked.map(messageText).filter(Boolean);
+  const recent = transcript
+    .filter((message) => message.id !== targetMessageId && message !== parent)
+    .slice(-RECALL_RECENT);
+  return {
+    parent: parent ? messageText(parent) || undefined : undefined,
+    recent: recent.map(messageText).filter(Boolean),
+  };
 }
 
 export async function buildChatContext({
@@ -136,7 +136,7 @@ export async function buildChatContext({
           speakerId,
           addresseeId,
           text: query,
-          recent: recentTexts(transcript, targetMessageId),
+          ...recallContext(transcript, targetMessageId),
           transcriptIds: new Set(transcript.map((message) => message.id)),
           now: new Date(),
         });
