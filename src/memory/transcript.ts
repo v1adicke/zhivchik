@@ -53,7 +53,8 @@ export function formatSleepLine(
   ]
     .filter(Boolean)
     .join(" ");
-  return `#${message.id} [${localTime(message.date, opts.tzOffsetHours)}] ${author}${reply}: ${body || "<без текста>"}`;
+  const reactions = message.reactions ? ` [реакций: ${message.reactions}]` : "";
+  return `#${message.id} [${localTime(message.date, opts.tzOffsetHours)}] ${author}${reply}: ${body || "<без текста>"}${reactions}`;
 }
 
 function render(messages: SavedMessage[], opts: TranscriptOptions): Rendered[] {
