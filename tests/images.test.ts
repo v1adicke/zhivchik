@@ -46,14 +46,17 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-function useImageConfig(image: BotConfig["serviceModels"]["image"]): void {
+function useImageConfig(
+  image: BotConfig["serviceModels"]["image"],
+  baseUrl = "https://api.openai.com/v1",
+): void {
   const base = testConfig();
   setConfig({
     ...base,
     providers: {
       openai_images: {
         type: "openai-compatible",
-        baseUrl: "https://api.openai.com/v1",
+        baseUrl,
         apiKeyEnv: "TEST_IMAGES_KEY",
       },
     },
@@ -148,4 +151,42 @@ test("openrouter stays the default", async () => {
   expect(calls[0]!.url).toBe("https://openrouter.ai/api/v1/images");
   expect(calls[0]!.body.model).toBe("x/y");
   expect(calls[0]!.body.response_format).toBe("b64_json");
+});
+
+test("a trailing slash in base_url still reaches the images api", async () => {
+  useImageConfig(own, "https://api.openai.com/v1/");
+  replies.push(picture);
+  await generateImage({ prompt: "кот" });
+  expect(calls[0]!.url).toBe("https://api.openai.com/v1/images/generations");
+});
+
+test("the fallback log says why the provider failed", async () => {
+  useImageConfig(own);
+  const errors = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    replies.push(
+      () =>
+        new Response(
+          JSON.stringify({
+            error: { code: "insufficient_quota", message: `no money ${KEY}` },
+          }),
+          { status: 429 },
+        ),
+      picture,
+      () =>
+        new Response(JSON.stringify({ error: { code: `bad ${KEY}` } }), {
+          status: 429,
+        }),
+      picture,
+    );
+    await generateImage({ prompt: "кот" });
+    await generateImage({ prompt: "кот" });
+    const first = errors.mock.calls[0]!.map(String).join(" ");
+    const second = errors.mock.calls[1]!.map(String).join(" ");
+    expect(first).toContain("insufficient_quota");
+    expect(first).not.toContain(KEY);
+    expect(second).not.toContain(KEY);
+  } finally {
+    errors.mockRestore();
+  }
 });

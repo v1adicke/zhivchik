@@ -78,6 +78,17 @@ async function generateOpenRouterImage(
   return readImage(response, "OpenRouter");
 }
 
+// из тела ошибки берем только код вроде insufficient_quota: в сообщении провайдер может вернуть ключ
+async function errorCode(response: Response): Promise<string> {
+  const body = (await response.json().catch(() => undefined)) as
+    | { error?: { code?: unknown; type?: unknown } }
+    | undefined;
+  const code = body?.error?.code ?? body?.error?.type;
+  return typeof code === "string" && /^[a-z0-9_.-]{1,64}$/.test(code)
+    ? ` (${code})`
+    : "";
+}
+
 async function generateProviderImage(
   name: string,
   provider: ProviderConfig,
@@ -86,7 +97,8 @@ async function generateProviderImage(
   sources: ToolImage[],
 ): Promise<Uint8Array> {
   const action = sources.length > 0 ? "edits" : "generations";
-  const response = await fetch(`${provider.baseUrl}/images/${action}`, {
+  const baseUrl = provider.baseUrl.replace(/\/+$/, "");
+  const response = await fetch(`${baseUrl}/images/${action}`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${process.env[provider.apiKeyEnv] ?? ""}`,
@@ -105,10 +117,9 @@ async function generateProviderImage(
     signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
   });
 
-  // тело ответа в ошибку не кладем: провайдер может вернуть в нем ключ
   if (!response.ok) {
     throw new Error(
-      `${name} image generation failed: ${response.status} ${response.statusText}`,
+      `${name} image generation failed: ${response.status} ${response.statusText}${await errorCode(response)}`,
     );
   }
   return readImage(response, name);
