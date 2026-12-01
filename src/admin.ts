@@ -1,5 +1,6 @@
 import type { User } from "@grammyjs/types";
 import { getConfig } from "./config";
+import { ConfigError } from "./config/load";
 
 export function parseAdminIds(raw: string): number[] {
   return raw
@@ -9,7 +10,7 @@ export function parseAdminIds(raw: string): number[] {
     .map((part) => {
       const id = Number(part);
       if (!/^[1-9]\d*$/.test(part) || !Number.isSafeInteger(id)) {
-        throw new Error(`ADMIN_IDS: "${part}" is not a Telegram user id`);
+        throw new ConfigError(`ADMIN_IDS: «${part}» — не числовой id Telegram`);
       }
       return id;
     });

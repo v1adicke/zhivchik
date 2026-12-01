@@ -12,7 +12,9 @@ import {
 } from "../src/ai/model-registry";
 import { setConfig } from "../src/config";
 import type { ModelConfig } from "../src/config/types";
-import { testConfig } from "./helpers";
+import { restoreEnvAfterAll, testConfig } from "./helpers";
+
+restoreEnvAfterAll(["TEST_Y_KEY", "OPENROUTER_API_KEY"]);
 
 type Body = {
   model?: string;

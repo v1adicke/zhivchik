@@ -1,3 +1,4 @@
+import { afterAll } from "bun:test";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,4 +17,17 @@ export async function writeConfigDir(
     await writeFile(join(dir, name), content);
   }
   return dir;
+}
+
+export function restoreEnvAfterAll(names: string[]): void {
+  const saved = names.map((name) => [name, process.env[name]] as const);
+  afterAll(() => {
+    for (const [name, value] of saved) {
+      if (value === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = value;
+      }
+    }
+  });
 }

@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+z.config(z.locales.ru());
+
 const reasoning = z.enum(["low", "medium", "high"]);
 
 const serviceModel = z
@@ -26,12 +28,17 @@ const model = z
 
 export const botFileSchema = z
   .object({
-    name: z.string().optional(),
-    aliases: z.array(z.string().min(1)).optional(),
+    name: z.string().trim().min(1).optional(),
+    aliases: z.array(z.string().trim().min(1)).optional(),
     description: z.string().min(1).optional(),
     admins: z.array(z.number().int().positive()).optional(),
     start_message: z.string().min(1).optional(),
-    timezone_offset_hours: z.number().int().min(-12).max(14).optional(),
+    timezone_offset_hours: z
+      .number()
+      .min(-12)
+      .max(14)
+      .multipleOf(0.25)
+      .optional(),
     refusal_phrases: z.array(z.string().min(1)).optional(),
     core_rules: z.enum(["default", "none", "file"]).optional(),
     features: z
@@ -78,7 +85,16 @@ export const botFileSchema = z
       .strict()
       .optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((file, ctx) => {
+    if (file.providers && "openrouter" in file.providers) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["providers", "openrouter"],
+        message: "openrouter встроен, объявлять его не нужно",
+      });
+    }
+  });
 
 export type BotFile = z.infer<typeof botFileSchema>;
 

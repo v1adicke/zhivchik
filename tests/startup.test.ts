@@ -1,0 +1,12 @@
+import { expect, test } from "bun:test";
+import { writeConfigDir } from "./helpers";
+
+test("broken config stops the bot with one readable line", async () => {
+  const dir = await writeConfigDir({ "bot.yaml": "colour: red\n" });
+  const run = Bun.spawnSync(["bun", "src/index.ts"], {
+    env: { ...process.env, CONFIG_DIR: dir, TELEGRAM_API_KEY: "1:x" },
+  });
+  expect(run.exitCode).toBe(1);
+  expect(run.stderr.toString()).toContain("colour");
+  expect(run.stderr.toString()).not.toMatch(/^\s+at /m);
+});

@@ -33,8 +33,7 @@ export function initial(): SessionData {
 }
 
 export function getSessionModelId(session: SessionData): string {
-  session.modelId = getChatModelId(session.modelId);
-  return session.modelId;
+  return getChatModelId(session.modelId);
 }
 
 function userName(user: User | undefined): string {

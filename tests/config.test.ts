@@ -2,7 +2,9 @@ import { expect, test } from "bun:test";
 import { describeConfig } from "../src/config";
 import { defaultConfig } from "../src/config/defaults";
 import { loadConfig } from "../src/config/load";
-import { writeConfigDir } from "./helpers";
+import { restoreEnvAfterAll, writeConfigDir } from "./helpers";
+
+restoreEnvAfterAll(["TEST_Y_KEY", "TEST_MISSING_KEY"]);
 
 test("no config dir gives defaults", async () => {
   const config = await loadConfig("/nonexistent/persona-bot-config");
@@ -146,4 +148,46 @@ test("startup summary says where the config came from", async () => {
   expect(summary).toContain("bot.yaml, persona.md");
   expect(summary).toContain("имя «Саша»");
   expect(summary).toContain("модель gemini-3.1-flash-lite");
+});
+
+test("root-level error has no empty path", async () => {
+  const dir = await writeConfigDir({ "bot.yaml": "colour: red\n" });
+  const error = await loadConfig(dir).catch((e: Error) => e);
+  expect(String(error)).toContain("colour");
+  expect(String(error)).not.toContain(": :");
+});
+
+test("own messages are in Russian", async () => {
+  const dir = await writeConfigDir({
+    "bot.yaml":
+      "models:\n  - { id: a, label: A, provider: openrouter, model: x/a }\ndefault_model: b\n",
+  });
+  await expect(loadConfig(dir)).rejects.toThrow(/нет среди models/);
+});
+
+test("openrouter cannot be declared as a provider", async () => {
+  const dir = await writeConfigDir({
+    "bot.yaml":
+      "providers:\n  openrouter: { type: openai-compatible, base_url: https://x.test/v1, api_key_env: K }\n",
+  });
+  await expect(loadConfig(dir)).rejects.toThrow(/openrouter встроен/);
+});
+
+test("blank name and aliases are rejected", async () => {
+  for (const yaml of ['name: "  "\n', 'aliases: ["  "]\n']) {
+    await expect(
+      loadConfig(await writeConfigDir({ "bot.yaml": yaml })),
+    ).rejects.toThrow(/bot\.yaml/);
+  }
+});
+
+test("timezone in quarter hours", async () => {
+  const ok = await writeConfigDir({
+    "bot.yaml": "timezone_offset_hours: 5.5\n",
+  });
+  expect((await loadConfig(ok)).timezoneOffsetHours).toBe(5.5);
+  const bad = await writeConfigDir({
+    "bot.yaml": "timezone_offset_hours: 5.3\n",
+  });
+  await expect(loadConfig(bad)).rejects.toThrow(/timezone_offset_hours/);
 });

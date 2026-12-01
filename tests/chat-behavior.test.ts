@@ -4,7 +4,9 @@ import { isAdmin, parseAdminIds } from "../src/admin";
 import { setConfig, withTelegramName } from "../src/config";
 import { isAddressedByName, stripAddress } from "../src/messages";
 import { findRefusal, formatRefusal } from "../src/refusal";
-import { testConfig } from "./helpers";
+import { restoreEnvAfterAll, testConfig } from "./helpers";
+
+restoreEnvAfterAll(["ADMIN_IDS"]);
 
 test("name and aliases", () => {
   expect(isAddressedByName("Саша, привет", ["Саша", "санёк"])).toBe(true);

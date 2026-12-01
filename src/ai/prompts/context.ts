@@ -70,7 +70,11 @@ const MONTHS = [
 const WEEKDAYS = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"];
 
 export function timezoneLabel(offsetHours: number): string {
-  return `UTC${offsetHours < 0 ? "-" : "+"}${Math.abs(offsetHours)}`;
+  const minutes = Math.round(Math.abs(offsetHours) * 60);
+  const rest = minutes % 60;
+  return `UTC${offsetHours < 0 ? "-" : "+"}${Math.floor(minutes / 60)}${
+    rest ? `:${String(rest).padStart(2, "0")}` : ""
+  }`;
 }
 
 /** Сдвигает дату в чатовый часовой пояс, дальше читаем её как UTC. */

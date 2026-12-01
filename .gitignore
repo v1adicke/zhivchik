@@ -36,3 +36,4 @@ tsc.log
 .DS_Store
 
 data/
+config/

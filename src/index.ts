@@ -12,6 +12,7 @@ import {
   withTelegramName,
 } from "./config";
 import { parseAdminIds } from "./admin";
+import { ConfigError } from "./config/load";
 import { flushMemory, rememberChatMeta, rememberMessage } from "./memory";
 import { initial, toSavedMessage } from "./session";
 import { fileSessionStorage } from "./session-storage";
@@ -39,8 +40,16 @@ if (!token) {
 }
 
 const configDir = process.env.CONFIG_DIR ?? "config";
-await initConfig(configDir);
-parseAdminIds(process.env.ADMIN_IDS ?? "");
+try {
+  await initConfig(configDir);
+  parseAdminIds(process.env.ADMIN_IDS ?? "");
+} catch (error) {
+  if (!(error instanceof ConfigError)) {
+    throw error;
+  }
+  console.error(error.message);
+  process.exit(1);
+}
 
 const bot = new Bot<MyContext>(token);
 await bot.init();
@@ -92,7 +101,7 @@ bot.use(async (ctx, next) => {
         toSavedMessage(target, { botId }),
       );
 
-      // Вложения описываем Гроком и дописываем описание в архив, стикеры
+      // Вложения описываем vision-моделью и дописываем описание в архив, стикеры
       // попутно копятся в библиотеку. Всё фоном: это горячий путь обработки
       // сообщения, ждать здесь сетевые вызовы нельзя.
       if (getConfig().features.mediaIngest) {

@@ -5,6 +5,7 @@ import {
   timezoneLabel,
 } from "../src/ai/prompts";
 import { setConfig } from "../src/config";
+import { getSessionModelId } from "../src/session";
 import { testConfig } from "./helpers";
 
 const base = {
@@ -113,4 +114,29 @@ test("no sticker rules when the bot can have no stickers", () => {
     ],
   });
   expect(buildSystemPrompt({ ...base, config: seeded })).toContain("Стикеры:");
+});
+
+test("fractional timezone label and time", () => {
+  expect([timezoneLabel(5.5), timezoneLabel(-3.5)]).toEqual([
+    "UTC+5:30",
+    "UTC-3:30",
+  ]);
+  setConfig(testConfig({ timezoneOffsetHours: 5.5 }));
+  const line = formatTranscriptLine({
+    id: 1,
+    from: "Вася",
+    isBot: false,
+    isFromMe: false,
+    kind: "text",
+    text: "hi",
+    date: 0,
+  });
+  expect(line).toContain("| 05:30 |");
+});
+
+test("session keeps the stored model id", () => {
+  setConfig(testConfig());
+  const session = { modelId: "gone" };
+  expect(getSessionModelId(session)).toBe("gemini-3.1-flash-lite");
+  expect(session.modelId).toBe("gone");
 });

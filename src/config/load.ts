@@ -29,7 +29,11 @@ function parseWith<T>(file: string, schema: z.ZodType<T>, value: unknown): T {
   if (!result.success) {
     throw new ConfigError(
       result.error.issues
-        .map((issue) => `${file}: ${issue.path.join(".")}: ${issue.message}`)
+        .map((issue) =>
+          issue.path.length > 0
+            ? `${file}: ${issue.path.join(".")}: ${issue.message}`
+            : `${file}: ${issue.message}`,
+        )
         .join("\n"),
     );
   }
@@ -90,12 +94,12 @@ function checkModels(file: BotFile, config: BotConfig): void {
   const ids = new Set<string>();
   config.models.forEach((model, index) => {
     if (ids.has(model.id)) {
-      fail(`models.${index}.id`, `duplicate id "${model.id}"`);
+      fail(`models.${index}.id`, `id "${model.id}" повторяется`);
     }
     ids.add(model.id);
   });
   if (!ids.has(config.defaultModel)) {
-    fail("default_model", `"${config.defaultModel}" is not one of models`);
+    fail("default_model", `"${config.defaultModel}" нет среди models`);
   }
 
   const routed: Array<[string, ServiceModelConfig | ModelConfig]> = [
@@ -109,13 +113,13 @@ function checkModels(file: BotFile, config: BotConfig): void {
   ];
   for (const [path, model] of routed) {
     if (model.provider !== "openrouter" && !config.providers[model.provider]) {
-      fail(`${path}.provider`, `unknown provider "${model.provider}"`);
+      fail(`${path}.provider`, `неизвестный провайдер "${model.provider}"`);
     }
     if (model.provider !== "openrouter" && model.providerOrder) {
-      fail(`${path}.provider_order`, "only works with provider openrouter");
+      fail(`${path}.provider_order`, "работает только с openrouter");
     }
     if (model.provider !== "openrouter" && model.reasoning) {
-      fail(`${path}.reasoning`, "only works with provider openrouter");
+      fail(`${path}.reasoning`, "работает только с openrouter");
     }
   }
 
@@ -154,7 +158,7 @@ export async function loadConfig(dir: string): Promise<BotConfig> {
   const coreRulesText = (await readText(dir, "core.md")) ?? "";
   if (coreRules === "file" && !coreRulesText) {
     throw new ConfigError(
-      "core.md: missing, but bot.yaml sets core_rules: file",
+      "core.md: файла нет, а в bot.yaml стоит core_rules: file",
     );
   }
 
