@@ -406,6 +406,68 @@ export function searchArchive(
     .sort((a, b) => a.id - b.id);
 }
 
+/** Сообщения после afterId по возрастанию, без скрытых. */
+export function getMessagesAfter(
+  chatId: number | string,
+  afterId: number,
+  limit: number,
+): SavedMessage[] {
+  const rows = getMemoryDb()
+    .query(
+      `SELECT ${MESSAGE_COLUMNS} FROM messages
+       WHERE chat_id = ? AND id > ? AND hidden = 0
+       ORDER BY id LIMIT ?`,
+    )
+    .all(chatKey(chatId), afterId, limit) as MessageRow[];
+  return rows.map(fromRow);
+}
+
+/** Сколько нескрытых сообщений после afterId, но считает не дальше cap. */
+export function countMessagesAfter(
+  chatId: number | string,
+  afterId: number,
+  cap: number,
+): number {
+  const row = getMemoryDb()
+    .query(
+      `SELECT COUNT(*) AS n FROM (
+         SELECT 1 FROM messages WHERE chat_id = ? AND id > ? AND hidden = 0
+         LIMIT ?
+       )`,
+    )
+    .get(chatKey(chatId), afterId, cap) as { n: number };
+  return row.n;
+}
+
+/** Последние сообщения автора по возрастанию, без скрытых. */
+export function getAuthorMessages(
+  chatId: number | string,
+  fromId: number,
+  limit: number,
+): SavedMessage[] {
+  const rows = getMemoryDb()
+    .query(
+      `SELECT ${MESSAGE_COLUMNS} FROM messages
+       WHERE chat_id = ? AND from_id = ? AND hidden = 0
+       ORDER BY id DESC LIMIT ?`,
+    )
+    .all(chatKey(chatId), fromId, limit) as MessageRow[];
+  return rows.reverse().map(fromRow);
+}
+
+/** Те из ids, кто хоть раз писал в этот чат. */
+export function knownAuthors(
+  chatId: number | string,
+  ids: number[],
+): Set<number> {
+  const query = getMemoryDb().query(
+    "SELECT 1 FROM messages WHERE chat_id = ? AND from_id = ? LIMIT 1",
+  );
+  return new Set(
+    [...new Set(ids)].filter((id) => query.get(chatKey(chatId), id)),
+  );
+}
+
 /** Скрытое сообщение остаётся в архиве, но не находится поиском. */
 export function hideMessages(chatId: number | string, ids: number[]): void {
   const db = getMemoryDb();

@@ -545,6 +545,47 @@ export function forgetList(
   }));
 }
 
+/** Эпизоды месяца `YYYY-MM` по порядку, вместе с итогом месяца, если он есть. */
+export function monthEpisodes(
+  chatId: number | string,
+  month: string,
+): Episode[] {
+  const rows = getMemoryDb()
+    .query(
+      `SELECT * FROM episodes WHERE chat_id = ? AND date >= ? AND date <= ?
+       ORDER BY date, id`,
+    )
+    .all(chatKey(chatId), `${month}-01`, `${month}-31`) as EpisodeRow[];
+  return rows.map(episodeFromRow);
+}
+
+/** Лор, который появился или закрылся не раньше дня `sinceDay`, кроме забытого. */
+export function recentLore(
+  chatId: number | string,
+  sinceDay: string,
+): LoreItem[] {
+  const rows = getMemoryDb()
+    .query(
+      `SELECT * FROM lore WHERE chat_id = ?1 AND (since >= ?2 OR until >= ?2)
+         AND close_reason IS NOT 'forgotten'
+       ORDER BY id`,
+    )
+    .all(chatKey(chatId), sinceDay) as LoreRow[];
+  return rows.map(loreFromRow);
+}
+
+/** Те из ids, что есть в этом чате: чужие и выдуманные отсеиваются. */
+export function ownedIds(
+  chatId: number | string,
+  table: "people_lines" | "lore",
+  ids: number[],
+): Set<number> {
+  const query = getMemoryDb().query(
+    `SELECT 1 FROM ${table} WHERE id = ? AND chat_id = ?`,
+  );
+  return new Set(ids.filter((id) => query.get(id, chatKey(chatId))));
+}
+
 /**
  * Чем выше rank, тем лучше: это инвертированный bm25 с весами колонок.
  * CROSS JOIN, как и в архиве, чтобы FTS не спрашивали на каждый эпизод чата.

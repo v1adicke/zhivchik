@@ -16,12 +16,13 @@ export function parseAdminIds(raw: string): number[] {
     });
 }
 
-export function isAdmin(user: User | undefined): boolean {
-  if (!user) {
-    return false;
-  }
+export function isAdminId(id: number): boolean {
   return (
-    getConfig().admins.includes(user.id) ||
-    parseAdminIds(process.env.ADMIN_IDS ?? "").includes(user.id)
+    getConfig().admins.includes(id) ||
+    parseAdminIds(process.env.ADMIN_IDS ?? "").includes(id)
   );
+}
+
+export function isAdmin(user: User | undefined): boolean {
+  return user ? isAdminId(user.id) : false;
 }

@@ -208,6 +208,10 @@ export const MIGRATIONS: string[] = [
     PRIMARY KEY (chat_id, ref)
   );
   `,
+  `
+  ALTER TABLE chats ADD COLUMN import_lock_at TEXT;
+  CREATE INDEX messages_author ON messages (chat_id, from_id);
+  `,
 ];
 
 let current: Database | undefined;

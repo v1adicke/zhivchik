@@ -12,7 +12,13 @@ import {
 import { parseAdminIds } from "./admin";
 import { ConfigError } from "./config/load";
 import { openRouterKey } from "./settings";
-import { closeMemoryDb, migrateJsonMemory, openMemoryDb } from "./memory";
+import {
+  closeMemoryDb,
+  embedMissing,
+  migrateJsonMemory,
+  openMemoryDb,
+  startSleepScheduler,
+} from "./memory";
 import type { MyContext } from "./types";
 import { botCommands } from "./commands";
 import { setupBot } from "./bot";
@@ -65,6 +71,14 @@ if (migrated) {
     `[memory] перенесено из json: чатов ${migrated.chats}, сообщений ${migrated.messages}, заметок ${migrated.notes}`,
   );
 }
+const stopSleep = startSleepScheduler();
+// векторы могли не досчитаться до остановки или после смены модели эмбеддингов
+void embedMissing().catch((error) => {
+  console.warn(
+    "[memory] эмбеддинги не досчитались:",
+    error instanceof Error ? error.message : error,
+  );
+});
 
 setupBot(bot);
 
@@ -78,6 +92,7 @@ if (getConfig().features.mediaIngest) {
 
 async function stop() {
   bot.stop();
+  stopSleep();
   closeMemoryDb();
   await flushStickers();
   await shutdownTelemetry();

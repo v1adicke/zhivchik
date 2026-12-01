@@ -24,7 +24,50 @@ export {
   seedTelegramAliases,
 } from "./people";
 export { localDay, parseDateRange } from "./dates";
-export { MEMORY_RULES, renderMemoryBlock } from "./prompts";
+export {
+  MEMORY_RULES,
+  SLEEP_RULES,
+  buildSleepPrompt,
+  renderMemoryBlock,
+  type SleepInput,
+} from "./prompts";
+export {
+  aliasSchema,
+  cardLineAddSchema,
+  closeSchema,
+  episodeSchema,
+  loreAddSchema,
+  monthSummarySchema,
+  refreshResultSchema,
+  sleepResultSchema,
+  type RefreshResult,
+  type SleepResult,
+} from "./schema";
+export {
+  formatSleepTranscript,
+  splitByDays,
+  type TranscriptOptions,
+} from "./transcript";
+export {
+  SLEEP_CHUNK_CHARS,
+  SLEEP_MAX_OUTPUT_TOKENS,
+  SLEEP_TOOL_STEPS,
+  refreshRareCards,
+  setSleepDeps,
+  sleepChat,
+  type SleepDeps,
+  type SleepOutcome,
+} from "./sleep";
+export {
+  isLocked,
+  lockChat,
+  needsCatchUp,
+  nextSleepAt,
+  runNight,
+  shouldSleep,
+  startSleepScheduler,
+  unlockChat,
+} from "./schedule";
 export {
   RECALL_TUNING,
   detectMentions,
