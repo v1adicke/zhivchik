@@ -86,7 +86,10 @@ botCommands.command("memory", "Что я помню про этот чат", asy
       await ctx.reply("такого человека не знаю");
       return;
     }
-    const card = activeCard(chatId, personId);
+    // в группе карточку видят все, кто в чате, а не только админ
+    const card = activeCard(chatId, personId).filter(
+      (line) => ctx.chat.type === "private" || !line.sensitive,
+    );
     const name = personName(chatId, personId);
     await replyInChunks(
       ctx,
