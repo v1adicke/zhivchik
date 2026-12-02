@@ -95,11 +95,18 @@ async function run(args: string[]): Promise<void> {
   await open(args);
   const { chatId, questions } = (await Bun.file(EVAL_FILE).json()) as EvalFile;
 
+  // как в боте: его имена не открывают память
+  const tokenId = Number(process.env.TELEGRAM_API_KEY?.split(":")[0]);
+  const botId = Number.isInteger(tokenId) && tokenId > 0 ? tokenId : undefined;
+
   const rows = [];
   for (const mode of MODES) {
     rows.push({
       name: mode.name,
-      result: await runEval(chatId, questions, { channels: mode.channels }),
+      result: await runEval(chatId, questions, {
+        channels: mode.channels,
+        botId,
+      }),
     });
   }
   console.log(`Вопросов: ${questions.length}\n`);

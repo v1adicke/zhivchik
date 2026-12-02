@@ -128,7 +128,11 @@ function percentile(sorted: number[], share: number): number {
 export async function runEval(
   chatId: string,
   questions: EvalQuestion[],
-  opts: { channels: { fts: boolean; vector: boolean }; embed?: EmbedFn },
+  opts: {
+    channels: { fts: boolean; vector: boolean };
+    embed?: EmbedFn;
+    botId?: number;
+  },
 ): Promise<EvalResult> {
   let hits = 0;
   let withAnswer = 0;
@@ -141,6 +145,7 @@ export async function runEval(
     const block = await recallMemory(
       {
         chatId,
+        botId: opts.botId,
         text: item.question,
         recent: [],
         transcriptIds: new Set(),
