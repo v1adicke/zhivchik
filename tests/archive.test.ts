@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  clearNotes,
   closeMemoryDb,
   getArchivedMessage,
   getMemoryDb,
@@ -99,24 +100,22 @@ test("participants come from the recent window of the chat", () => {
   ]);
 });
 
-test("json memory moves into the database once", async () => {
+test("json memory moves into the database and stays in place", async () => {
   const jsonPath = join(tmp, "chat-memory.json");
-  await writeFile(
-    jsonPath,
-    JSON.stringify({
-      chats: {
-        "1": {
-          title: "Чат",
-          type: "group",
-          facts: [
-            { id: "a", text: "любят пиццу", createdAt: "x", updatedAt: "x" },
-          ],
-          messages: [msg({ id: 1 })],
-          contextResetMessageId: 1,
-        },
+  const original = JSON.stringify({
+    chats: {
+      "1": {
+        title: "Чат",
+        type: "group",
+        facts: [
+          { id: "a", text: "любят пиццу", createdAt: "x", updatedAt: "x" },
+        ],
+        messages: [msg({ id: 1 })],
+        contextResetMessageId: 1,
       },
-    }),
-  );
+    },
+  });
+  await writeFile(jsonPath, original);
   expect(migrateJsonMemory(jsonPath)).toEqual({
     chats: 1,
     messages: 1,
@@ -127,7 +126,8 @@ test("json memory moves into the database once", async () => {
     text: "любят пиццу",
   });
   expect(getRecentMessages(1, 10)).toEqual([]);
-  expect(await Bun.file(`${jsonPath}.bak`).exists()).toBe(true);
+  expect(await Bun.file(jsonPath).text()).toBe(original);
+  expect(await Bun.file(`${jsonPath}.bak`).exists()).toBe(false);
   expect(migrateJsonMemory(jsonPath)).toBeUndefined();
 });
 
@@ -179,7 +179,94 @@ test("invalid messages and facts are skipped and counted", async () => {
   }
   expect(getArchivedMessage(1, 1)).toBeDefined();
   expect(pendingNotes(1).map((note) => note.text)).toEqual(["любят пиццу"]);
-  expect(await Bun.file(`${jsonPath}.bak`).exists()).toBe(true);
+  expect(await Bun.file(jsonPath).exists()).toBe(true);
+  expect(await Bun.file(`${jsonPath}.bak`).exists()).toBe(false);
+});
+
+async function writeMemoryJson(
+  jsonPath: string,
+  chat: { facts: string[]; messages: number[] },
+  mtimeSeconds: number,
+): Promise<void> {
+  await writeFile(
+    jsonPath,
+    JSON.stringify({
+      chats: {
+        "1": {
+          facts: chat.facts.map((text) => ({ text })),
+          messages: chat.messages.map((id) => msg({ id })),
+        },
+      },
+    }),
+  );
+  await utimes(jsonPath, mtimeSeconds, mtimeSeconds);
+}
+
+test("an unchanged json file is skipped on the next start", async () => {
+  const jsonPath = join(tmp, "chat-memory.json");
+  await writeMemoryJson(
+    jsonPath,
+    { facts: ["любят пиццу"], messages: [1] },
+    1000,
+  );
+  expect(migrateJsonMemory(jsonPath)?.notes).toBe(1);
+  expect(migrateJsonMemory(jsonPath)).toBeUndefined();
+  expect(pendingNotes(1)).toHaveLength(1);
+});
+
+test("facts do not come back after the notes are cleared", async () => {
+  const jsonPath = join(tmp, "chat-memory.json");
+  await writeMemoryJson(
+    jsonPath,
+    { facts: ["любят пиццу"], messages: [1] },
+    1000,
+  );
+  migrateJsonMemory(jsonPath);
+  clearNotes(1);
+  expect(migrateJsonMemory(jsonPath)).toBeUndefined();
+  // файл тронули, но содержимое то же
+  await utimes(jsonPath, 2000, 2000);
+  expect(migrateJsonMemory(jsonPath)).toEqual({
+    chats: 1,
+    messages: 0,
+    notes: 0,
+  });
+  expect(pendingNotes(1)).toEqual([]);
+});
+
+test("only what the old version added is imported again", async () => {
+  const jsonPath = join(tmp, "chat-memory.json");
+  await writeMemoryJson(
+    jsonPath,
+    { facts: ["любят пиццу"], messages: [1] },
+    1000,
+  );
+  migrateJsonMemory(jsonPath);
+  await writeMemoryJson(
+    jsonPath,
+    { facts: ["любят пиццу", "ждут лета"], messages: [1, 2] },
+    2000,
+  );
+  expect(migrateJsonMemory(jsonPath)).toEqual({
+    chats: 1,
+    messages: 1,
+    notes: 1,
+  });
+  expect(pendingNotes(1).map((note) => note.text)).toEqual([
+    "любят пиццу",
+    "ждут лета",
+  ]);
+  expect(getArchivedMessage(1, 2)).toBeDefined();
+});
+
+test("a leftover .bak file is ignored", async () => {
+  const jsonPath = join(tmp, "chat-memory.json");
+  await writeFile(
+    `${jsonPath}.bak`,
+    JSON.stringify({ chats: { "1": { facts: [{ text: "старое" }] } } }),
+  );
+  expect(migrateJsonMemory(jsonPath)).toBeUndefined();
+  expect(pendingNotes(1)).toEqual([]);
 });
 
 test("a second connection writes while the first holds a transaction", async () => {
