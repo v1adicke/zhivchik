@@ -90,6 +90,8 @@ export async function buildChatContext({
   chatType,
   speakerId,
   addresseeId,
+  botId,
+  botUsername,
   mode,
   recentLimit = RECENT_TRANSCRIPT_LIMIT,
   charBudget = TRANSCRIPT_CHAR_BUDGET,
@@ -100,6 +102,8 @@ export async function buildChatContext({
   chatType?: string;
   speakerId?: number;
   addresseeId?: number;
+  botId?: number;
+  botUsername?: string;
   /** Незваному стикеру хватает выжимки: старые истории на «смешно сейчас» не влияют. */
   mode: "reply" | "unprompted";
   /**
@@ -137,6 +141,8 @@ export async function buildChatContext({
             chatType,
             speakerId,
             addresseeId,
+            botId,
+            botUsername,
             text: query,
             ...recallContext(transcript, targetMessageId),
             transcriptIds: new Set(transcript.map((message) => message.id)),
