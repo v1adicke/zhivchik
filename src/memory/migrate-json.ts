@@ -1,7 +1,11 @@
 import { readFileSync, statSync } from "node:fs";
 import type { SavedMessage } from "../session";
 import { getMemoryDb } from "./db";
-import { rememberChatMeta, rememberMessage } from "./archive";
+import {
+  getArchivedMessage,
+  rememberChatMeta,
+  rememberMessage,
+} from "./archive";
 import { addNote } from "./notes";
 
 type OldFact = { text?: unknown } | null;
@@ -99,6 +103,10 @@ export function migrateJsonMemory(
       for (const message of Array.isArray(messages) ? messages : []) {
         try {
           const saved = message as SavedMessage;
+          // то, что уже в архиве, новее файла: поверх не пишем
+          if (getArchivedMessage(chatId, saved.id)) {
+            continue;
+          }
           if (db.transaction(() => rememberMessage(chatId, saved))()) {
             counts.messages++;
           }
@@ -125,8 +133,8 @@ export function migrateJsonMemory(
         const text = (fact as OldFact)?.text;
         if (typeof text !== "string") {
           skipped.facts++;
-        } else if (text.trim() && !known.has(`${chatId}\n${text}`)) {
-          known.add(`${chatId}\n${text}`);
+        } else if (text.trim() && !known.has(`${chatId}\n${text.trim()}`)) {
+          known.add(`${chatId}\n${text.trim()}`);
           addNote({ chatId, kind: "remember", text });
           counts.notes++;
         }

@@ -9,6 +9,7 @@ import {
   getMemoryDb,
   getParticipants,
   getRecentMessages,
+  getResetMessageId,
   getReplyChain,
   hideMessages,
   migrateJsonMemory,
@@ -318,4 +319,55 @@ test("writing into a big archive stays fast", () => {
   }
   expect(performance.now() - started).toBeLessThan(200);
   expect(getRecentMessages(1, 60)).toHaveLength(60);
+});
+
+test("a re-import never overwrites rows the archive already has", async () => {
+  const jsonPath = join(tmp, "chat-memory.json");
+  rememberMessage(1, msg({ id: 1, text: "исправленный текст" }));
+  await writeMemoryJson(jsonPath, { facts: [], messages: [1, 2] }, 1000);
+  expect(migrateJsonMemory(jsonPath)?.messages).toBe(1);
+  expect(getArchivedMessage(1, 1)?.text).toBe("исправленный текст");
+});
+
+test("facts differing only in spaces are one fact", async () => {
+  const jsonPath = join(tmp, "chat-memory.json");
+  await writeMemoryJson(
+    jsonPath,
+    { facts: ["любят пиццу"], messages: [] },
+    1000,
+  );
+  migrateJsonMemory(jsonPath);
+  await writeMemoryJson(
+    jsonPath,
+    { facts: ["любят пиццу "], messages: [] },
+    2000,
+  );
+  expect(migrateJsonMemory(jsonPath)?.notes).toBe(0);
+  expect(pendingNotes(1)).toHaveLength(1);
+});
+
+test("a reset made after the old file was written is not lowered", async () => {
+  const jsonPath = join(tmp, "chat-memory.json");
+  await writeFile(
+    jsonPath,
+    JSON.stringify({ chats: { "1": { contextResetMessageId: 2 } } }),
+  );
+  migrateJsonMemory(jsonPath);
+  getMemoryDb().run(
+    "UPDATE chats SET reset_message_id = 50 WHERE chat_id = '1'",
+  );
+  await writeFile(
+    jsonPath,
+    JSON.stringify({ chats: { "1": { contextResetMessageId: 3 } } }),
+  );
+  await utimes(jsonPath, 5000, 5000);
+  migrateJsonMemory(jsonPath);
+  expect(getResetMessageId(1)).toBe(50);
+  await writeFile(
+    jsonPath,
+    JSON.stringify({ chats: { "1": { contextResetMessageId: 80 } } }),
+  );
+  await utimes(jsonPath, 6000, 6000);
+  migrateJsonMemory(jsonPath);
+  expect(getResetMessageId(1)).toBe(80);
 });
