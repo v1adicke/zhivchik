@@ -2,6 +2,7 @@ import { isAdminId } from "../admin";
 import { getConfig } from "../config";
 import type { SavedMessage } from "../session";
 import { indexTerms, normalizeText, searchTerms } from "../text-search";
+import { botNames, withoutBot, withoutOwnerNames } from "./bot-names";
 import { getResetMessageId, searchArchive } from "./archive";
 import { findDateRange, localDay } from "./dates";
 import { getMemoryDb } from "./db";
@@ -93,6 +94,8 @@ export type RecallInput = {
   /** Id бота: его имена не открывают память, карточки у него нет. */
   botId?: number;
   botUsername?: string;
+  /** Имя бота в Telegram: оно может отличаться от имени в конфиге. */
+  botName?: string;
   text: string;
   /** Сообщение, на которое отвечает target: оно задает тему наравне с ним. */
   parent?: string;
@@ -195,27 +198,6 @@ function hasPhrase(
     .split(" ")
     .filter((part) => part && !skip.has(part));
   return parts.length > 0 && parts.every((part) => stems.has(part));
-}
-
-/** Стеммы всех имен бота: имя и клички из конфига, @username и прозвища из базы. */
-function botStems(chatId: string, input: RecallInput): Set<string> {
-  const config = getConfig();
-  const names = [
-    config.name,
-    ...config.aliases,
-    input.botUsername ?? "",
-    ...(input.botId === undefined ? [] : personAliases(chatId, input.botId)),
-  ];
-  return new Set(indexTerms(names.join(" ")).split(" ").filter(Boolean));
-}
-
-/** Слова с стеммами бота вырезаются в любом падеже. */
-function withoutBot(text: string, bot: Set<string>): string {
-  return bot.size
-    ? text.replace(/[\p{L}\p{N}_]+/gu, (word) =>
-        bot.has(indexTerms(word)) ? " " : word,
-      )
-    : text;
 }
 
 /** Те же поля, что в FTS: у эпизода теги, люди, цитаты и рассказ, у лора триггеры и текст. */
@@ -357,28 +339,27 @@ export async function recallMemory(
   const hidden = pendingForgetHides(key, opts.isAdmin ?? isAdminId);
   const channels = opts.channels ?? { fts: true, vector: true };
   const tz = getConfig().timezoneOffsetHours;
-  const bot = botStems(key, input);
-  const notBot = (term: string) => !bot.has(term);
+  const names = botNames(key, {
+    id: input.botId,
+    username: input.botUsername,
+    name: input.botName,
+  });
+  const notBot = (term: string) => !names.owner.has(term);
+  // дальше везде работает текст без обращений к боту
+  const text = withoutBot(input.text, names);
+  const parent = withoutBot(input.parent ?? "", names);
+  const recent = input.recent.map((line) => withoutBot(line, names));
+  const vectorText = [text, parent, ...recent].filter(Boolean).join("\n");
 
   const vectorQuery =
-    channels.vector && hasVectors(key)
-      ? embedQuery(
-          withoutBot(
-            [input.text, input.parent ?? "", ...input.recent]
-              .filter(Boolean)
-              .join("\n"),
-            bot,
-          ),
-          { embed: opts.embed },
-        )
+    channels.vector && hasVectors(key) && /\p{L}/u.test(vectorText)
+      ? embedQuery(vectorText, { embed: opts.embed })
       : Promise.resolve(undefined);
 
-  const normalized = normalizeText(input.text);
-  const named = resolvePeople(key, input.text).filter(
-    (id) => id !== input.botId,
-  );
+  const normalized = normalizeText(text);
+  const named = resolvePeople(key, text).filter((id) => id !== input.botId);
   const explicit = EXPLICIT_RECALL.test(normalized);
-  const dates = findDateRange(input.text, input.now, tz);
+  const dates = findDateRange(text, input.now, tz);
   const today = localDay(input.now, tz);
   const fromDay = dates && localDay(dates.from, tz);
   const toDay = dates && localDay(dates.to, tz);
@@ -389,7 +370,7 @@ export async function recallMemory(
       : undefined;
   const targetText = [
     dates ? normalized.replace(dates.phrase, " ") : normalized,
-    input.parent ?? "",
+    parent,
   ].join(" ");
   const targetTerms = queryTerms(targetText).filter(notBot);
   const lexicalTerms = [
@@ -400,7 +381,7 @@ export async function recallMemory(
       ).filter(notBot),
     ]),
   ];
-  const contextTerms = queryTerms(input.recent.join(" ")).filter(
+  const contextTerms = queryTerms(recent.join(" ")).filter(
     (term) => notBot(term) && !lexicalTerms.includes(term),
   );
 
@@ -439,13 +420,11 @@ export async function recallMemory(
     });
   }
 
-  const targetStems = new Set(
-    indexTerms(`${input.text} ${input.parent ?? ""}`)
-      .split(" ")
-      .filter(notBot),
-  );
+  const targetStems = new Set(indexTerms(`${text} ${parent}`).split(" "));
   const reasonFor = ({ entry, vectorScore }: Candidate) => {
-    const trigger = entry.triggers.find((t) => hasPhrase(targetStems, t, bot));
+    const trigger = entry.triggers.find((t) =>
+      hasPhrase(targetStems, t, names.owner),
+    );
     if (trigger) {
       return `слово «${trigger}»`;
     }
@@ -512,7 +491,9 @@ export async function recallMemory(
             input.transcriptIds,
           )
         : [],
-    triggers: entry.triggers,
+    triggers: entry.triggers
+      .map((trigger) => withoutOwnerNames(trigger, names).trim())
+      .filter(Boolean),
   }));
 
   const sleptUntil = Math.max(

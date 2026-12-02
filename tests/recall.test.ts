@@ -691,7 +691,8 @@ describe("the bot's own name", () => {
     for (const text of [
       `${BOT}, а как же пельмени`,
       `что скажешь, ${NICK}?`,
-      `ну а ${NICK}у что?`,
+      `ну а Шнурку что?`,
+      `у Шнурка что слышно?`,
       `${BOT}у пельмени понравились`,
     ]) {
       const block = await recallBot(text, { addresseeId: BOT_ID });
@@ -801,5 +802,168 @@ describe("the bot's own name", () => {
     expect(await refs({ text: "Аня", botId: BOT_ID })).toEqual([
       `episode:${id}`,
     ]);
+  });
+
+  test("a member who shares the bot's name is not named by it", async () => {
+    rememberMessage(1, msg({ id: 3, fromId: 12, from: "Аня Бубликова" }));
+    writeSleep(
+      1,
+      {
+        ...writeWithEpisodes([
+          { text: "Аня ходила в кино", participants: [12] },
+        ]),
+        cardLines: { add: [cardLine(12, "любит кино")], close: [] },
+      },
+      meta(),
+    );
+    for (const text of [`что скажешь, ${BOT}?`, `${BOT}у нарисуй кота`]) {
+      const block = await recallBot(text);
+      expect(block.items).toEqual([]);
+      expect(block.cards).toEqual([]);
+    }
+  });
+
+  test("inflected forms with a fleeting vowel are cut too", async () => {
+    writeSleep(
+      1,
+      {
+        ...writeWithEpisodes([{ text: "подарили Шнурку новую шапку" }]),
+        aliases: [{ personId: BOT_ID, alias: NICK }],
+      },
+      meta(),
+    );
+    expect(
+      await refs({ text: "Шнурку нравится шапка?", botId: BOT_ID }),
+    ).toEqual([]);
+    // прозвище из конфига вырезается в любом месте
+    setConfig(testConfig({ timezoneOffsetHours: 3, aliases: [NICK] }));
+    expect((await recallBot("у Шнурка шапка?")).items).toEqual([]);
+
+    setConfig(testConfig({ timezoneOffsetHours: 3, name: "Санек" }));
+    writeSleep(
+      1,
+      writeWithEpisodes([{ text: "Санька просили спеть песню" }]),
+      meta(),
+    );
+    expect(await refs({ text: "Санька, спой песню", botId: BOT_ID })).toEqual(
+      [],
+    );
+  });
+
+  describe("stored aliases", () => {
+    const tagged = (tag: string, text: string, alias: string) =>
+      writeSleep(
+        1,
+        {
+          ...writeWithEpisodes([{ tags: [tag], text }]),
+          aliases: [{ personId: BOT_ID, alias }],
+        },
+        meta(),
+      ).episodeIds[0]!;
+
+    test("a one-word alias is cut only when it addresses the bot", async () => {
+      const id = tagged("котик", "рисовали котика", "Котик");
+      expect(await refs({ text: "нарисуй котика", botId: BOT_ID })).toEqual([
+        `episode:${id}`,
+      ]);
+      expect(
+        await refs({ text: "Котик, нарисуй что-нибудь", botId: BOT_ID }),
+      ).toEqual([]);
+      expect(
+        await refs({ text: "нарисуй что-нибудь, котик?", botId: BOT_ID }),
+      ).toEqual([]);
+    });
+
+    test("an alias shorter than four letters is ignored", async () => {
+      const id = tagged("кот", "рисовали кота", "Кот");
+      expect(
+        await refs({ text: "Кот, нарисуй что-нибудь", botId: BOT_ID }),
+      ).toEqual([`episode:${id}`]);
+    });
+
+    test("a phrase alias is cut only when all its words are there", async () => {
+      const id = tagged("пельмени", "лепили пельмени", "Мистер Пельмень");
+      expect(await refs({ text: "пельмени", botId: BOT_ID })).toEqual([
+        `episode:${id}`,
+      ]);
+      expect(
+        await refs({ text: "мистер пельмень, как дела", botId: BOT_ID }),
+      ).toEqual([]);
+    });
+  });
+
+  test("the telegram name is cut when the config name differs", async () => {
+    writeSleep(
+      1,
+      writeWithEpisodes([{ tags: ["Шурик"], text: "Шурик нашел кота" }]),
+      meta(),
+    );
+    const text = "Шурик, нарисуй кота";
+    expect(await refs({ text, botId: BOT_ID })).toHaveLength(1);
+    expect(await refs({ text, botId: BOT_ID, botName: "Шурик" })).toEqual([]);
+  });
+
+  test("names are cut from parent, recent, username and nickname", async () => {
+    const id = writeSleep(
+      1,
+      {
+        ...writeWithEpisodes([{ text: "лепили пельмени" }]),
+        aliases: [{ personId: BOT_ID, alias: NICK }],
+      },
+      meta(),
+    ).episodeIds[0]!;
+    await embedItems(1, [`episode:${id}`], fakeEmbed);
+    const queries: string[] = [];
+    const embed: EmbedFn = async (texts) => {
+      queries.push(...texts);
+      return fakeEmbed(texts);
+    };
+    await recall(
+      {
+        text: "@bublik_bot пельмени",
+        parent: `${BOT}, как пельмени`,
+        recent: [`${NICK}, ну что`, "Бубликом пельмени"],
+        botId: BOT_ID,
+        botUsername: "bublik_bot",
+      },
+      { embed },
+    );
+    const query = queries.join(" ");
+    for (const word of ["Бублик", NICK, "bublik_bot"]) {
+      expect(query).not.toContain(word);
+    }
+    expect(query).toContain("пельмени");
+    queries.length = 0;
+    await recall({ text: `${BOT}?`, botId: BOT_ID }, { embed });
+    expect(queries).toEqual([]);
+  });
+
+  test("the today search ignores the bot's name", async () => {
+    rememberMessage(1, msg({ id: 50, fromId: 7, text: `${BOT} пришел` }));
+    expect((await recallBot(`${BOT}, ну?`)).today).toEqual([]);
+  });
+
+  test("a trigger with the bot's name starts the cooldown", async () => {
+    const { loreIds } = writeSleep(
+      1,
+      {
+        ...emptyWrite(),
+        lore: {
+          add: [
+            loreItem({
+              text: "шутка про полет",
+              triggers: [`${BOT} в космосе`],
+            }),
+          ],
+          close: [],
+        },
+      },
+      meta(),
+    );
+    const block = await recallBot("расскажи про космос");
+    expect(block.injected).toEqual([`lore:${loreIds[0]}`]);
+    expect(detectMentions(block, "космос это моя тема")).toEqual(
+      block.injected,
+    );
   });
 });
