@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { getConfig, setConfig } from "../src/config";
 import {
   EMBED_TIMEOUT_MS,
@@ -20,6 +20,7 @@ import {
 } from "../src/memory";
 import { testConfig } from "./helpers";
 import {
+  BOT_ID,
   emptyWrite,
   fakeEmbed,
   meta,
@@ -654,4 +655,151 @@ test("mentions are detected by triggers and quotes", () => {
       "а тесто правда готово?",
     ),
   ).toEqual(["episode:2"]);
+});
+
+describe("the bot's own name", () => {
+  const BOT = "Бублик";
+  const NICK = "Шнурок";
+
+  beforeEach(() => {
+    setConfig(testConfig({ timezoneOffsetHours: 3, name: BOT }));
+    rememberMessage(1, msg({ id: 1, fromId: 7, from: "Аня" }));
+    rememberMessage(1, msg({ id: 2, fromId: 8, from: "Боря" }));
+  });
+
+  const recallBot = (text: string, partial: Partial<RecallInput> = {}) =>
+    recall({ text, botId: BOT_ID, speakerId: 7, ...partial });
+
+  test("names of the bot open nothing and bring no bot card", async () => {
+    writeSleep(
+      1,
+      {
+        ...writeWithEpisodes([
+          {
+            text: `${BOT} и ${NICK} лепили пельмени`,
+            participants: [BOT_ID, 7],
+          },
+        ]),
+        cardLines: {
+          add: [cardLine(BOT_ID, "любит порядок")],
+          close: [],
+        },
+        aliases: [{ personId: BOT_ID, alias: NICK }],
+      },
+      meta(),
+    );
+    for (const text of [
+      `${BOT}, а как же пельмени`,
+      `что скажешь, ${NICK}?`,
+      `ну а ${NICK}у что?`,
+      `${BOT}у пельмени понравились`,
+    ]) {
+      const block = await recallBot(text, { addresseeId: BOT_ID });
+      expect(block.items).toEqual([]);
+      expect(block.cards).toEqual([]);
+    }
+  });
+
+  test("a tag made of the bot's name alone does not pass", async () => {
+    writeSleep(
+      1,
+      writeWithEpisodes([{ tags: [BOT], text: `${BOT} нашел кота` }]),
+      meta(),
+    );
+    expect((await recallBot(`${BOT}, нарисуй кота`)).items).toEqual([]);
+  });
+
+  test("a trigger with the bot's name passes on its other words", async () => {
+    const { loreIds } = writeSleep(
+      1,
+      {
+        ...emptyWrite(),
+        lore: {
+          add: [
+            loreItem({
+              text: "шутка про полет",
+              triggers: [`${BOT} в космосе`],
+            }),
+          ],
+          close: [],
+        },
+      },
+      meta(),
+    );
+    const ref = `lore:${loreIds[0]}`;
+    expect(
+      await refs({ text: `${BOT}, расскажи про космос`, botId: BOT_ID }),
+    ).toEqual([ref]);
+    expect(await refs({ text: `${BOT}, как дела`, botId: BOT_ID })).toEqual([]);
+  });
+
+  test("the bot's name does not count toward shared words", async () => {
+    writeSleep(
+      1,
+      writeWithEpisodes([{ text: `${BOT} любит шаверму` }]),
+      meta(),
+    );
+    expect(await refs({ text: `${BOT} шаверма`, botId: BOT_ID })).toEqual([]);
+    expect(await refs({ text: `${BOT} шаверма` })).toEqual([]);
+  });
+
+  test("the name is cut from the vector query", async () => {
+    const id = writeSleep(
+      1,
+      {
+        ...writeWithEpisodes([{ text: "лепили пельмени" }]),
+        aliases: [{ personId: BOT_ID, alias: NICK }],
+      },
+      meta(),
+    ).episodeIds[0]!;
+    await embedItems(1, [`episode:${id}`], fakeEmbed);
+    const queries: string[] = [];
+    await recall(
+      { text: `${BOT}у пельмени, ${NICK}`, botId: BOT_ID },
+      {
+        embed: async (texts) => {
+          queries.push(...texts);
+          return fakeEmbed(texts);
+        },
+      },
+    );
+    expect(queries.join(" ")).not.toContain("Бублик");
+    expect(queries.join(" ")).toContain("пельмени");
+  });
+
+  test("only the subject makes lore a person's", async () => {
+    const { loreIds } = writeSleep(
+      1,
+      {
+        ...emptyWrite(),
+        lore: {
+          add: [
+            loreItem({
+              text: "Аня и Боря про гитару",
+              triggers: [],
+              source: 7,
+              subject: 8,
+            }),
+          ],
+          close: [],
+        },
+      },
+      meta(),
+    );
+    expect(await refs({ text: "Аня" })).toEqual([]);
+    expect(await refs({ text: "Боря" })).toEqual([`lore:${loreIds[0]}`]);
+  });
+
+  test("a real person still opens their episode", async () => {
+    const id = writeSleep(
+      1,
+      writeWithEpisodes([
+        { text: `${BOT} и Аня ходили в кино`, participants: [BOT_ID, 7] },
+      ]),
+      meta(),
+    ).episodeIds[0]!;
+    expect(await refs({ text: "Аня", botId: BOT_ID })).toEqual([
+      `episode:${id}`,
+    ]);
+  });
 });

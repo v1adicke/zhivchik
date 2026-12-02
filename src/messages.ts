@@ -285,6 +285,8 @@ export async function handleMessage(ctx: MyContext): Promise<void> {
           repliedMessage?.from?.id === ctx.me.id
             ? undefined
             : repliedMessage?.from?.id,
+        botId: ctx.me.id,
+        botUsername: ctx.me.username,
         mode: "reply",
       }),
       selectStickerCandidates({
