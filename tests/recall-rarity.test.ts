@@ -322,7 +322,7 @@ test("a word becomes common once the archive grows", async () => {
   expect(await refs("скинь мем")).toEqual([]);
 });
 
-test("counts refresh after 200 new messages or an hour", async () => {
+test("counts refresh after 200 new messages", async () => {
   seedArchive(1000, (id) => `обычная болтовня номер ${id}`);
   const [meme] = episodes({ tags: ["мем"], text: "смеялись над картинкой" });
   const opened = [`episode:${meme}`];
