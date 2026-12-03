@@ -1,9 +1,13 @@
 import { generateObject, type LanguageModel } from "ai";
 import { z } from "zod";
 import { getServiceModel } from "../ai/model-registry";
+import { getConfig } from "../config";
 import type { SavedMessage } from "../session";
 import { randomWindows } from "./archive";
-import { recallMemory } from "./recall";
+import { botNames, withoutBot } from "./bot-names";
+import { localDay } from "./dates";
+import { getMemoryDb } from "./db";
+import { recallMemory, type MemoryBlock } from "./recall";
 import { providerOptions } from "./sleep";
 import { getEpisode } from "./store";
 import type { EmbedFn } from "./vectors";
@@ -12,6 +16,9 @@ const KINDS = ["who", "when", "what", "nickname", "plan", "none"] as const;
 const WINDOW_SIZE = 40;
 const LINE_CHARS = 300;
 const NONE_SHARE = 5;
+const NOISE_SAMPLES = 300;
+const NOISE_SEED = 1;
+const NOISE_MIN_CHARS = 15;
 
 export type EvalQuestion = {
   question: string;
@@ -22,8 +29,20 @@ export type EvalQuestion = {
 export type EvalResult = {
   hitAt3: number;
   abstention: number;
+  /** Доля обычных сообщений чата, к которым память подмешала запись из другого дня. */
+  noise: number;
+  /** То же для сообщений боту: ответов ему и сообщений с его именем. */
+  noiseToBot: number;
   p50ms: number;
   p95ms: number;
+};
+
+export type NoiseSample = {
+  id: number;
+  fromId?: number;
+  text: string;
+  parent?: string;
+  date: number;
 };
 
 const questionsSchema = z.object({
@@ -125,6 +144,69 @@ function percentile(sorted: number[], share: number): number {
   ]!;
 }
 
+/** mulberry32: один seed дает одну и ту же выборку от запуска к запуску. */
+function seeded(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+  };
+}
+
+/** Случайные сообщения чата не от бота и отдельно сообщения боту. */
+export function noiseSamples(
+  chatId: string,
+  opts: { count: number; seed: number; botId?: number },
+): { all: NoiseSample[]; toBot: NoiseSample[] } {
+  const rows = getMemoryDb()
+    .query(
+      `SELECT m.id, m.from_id, m.text, m.date, p.text AS parent,
+         COALESCE(p.is_from_me = 1 OR p.from_id = ?2, 0) AS reply
+       FROM messages m
+       LEFT JOIN messages p ON p.chat_id = m.chat_id
+         AND p.id = m.reply_to_message_id AND p.hidden = 0
+       WHERE m.chat_id = ?1 AND m.hidden = 0 AND m.is_from_me = 0
+         AND (?2 IS NULL OR m.from_id IS NOT ?2) AND length(m.text) >= ?3
+       ORDER BY m.id`,
+    )
+    .all(chatId, opts.botId ?? null, NOISE_MIN_CHARS) as {
+    id: number;
+    from_id: number | null;
+    text: string;
+    date: number;
+    parent: string | null;
+    reply: number;
+  }[];
+
+  const random = seeded(opts.seed);
+  for (let i = rows.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [rows[i], rows[j]] = [rows[j]!, rows[i]!];
+  }
+
+  const names = botNames(chatId, { id: opts.botId });
+  const toBot: NoiseSample[] = [];
+  const samples = rows.map((row) => ({
+    id: row.id,
+    fromId: row.from_id ?? undefined,
+    text: row.text,
+    parent: row.parent ?? undefined,
+    date: row.date,
+  }));
+  for (const [index, row] of rows.entries()) {
+    if (toBot.length >= opts.count) {
+      break;
+    }
+    if (row.reply === 1 || withoutBot(row.text, names) !== row.text) {
+      toBot.push(samples[index]!);
+    }
+  }
+  return { all: samples.slice(0, opts.count), toBot };
+}
+
 export async function runEval(
   chatId: string,
   questions: EvalQuestion[],
@@ -132,6 +214,7 @@ export async function runEval(
     channels: { fts: boolean; vector: boolean };
     embed?: EmbedFn;
     botId?: number;
+    noise?: { count: number; seed: number };
   },
 ): Promise<EvalResult> {
   let hits = 0;
@@ -139,21 +222,27 @@ export async function runEval(
   let abstained = 0;
   let withoutAnswer = 0;
   const times: number[] = [];
+  const timed = async (run: () => Promise<MemoryBlock>) => {
+    const started = performance.now();
+    const block = await run();
+    times.push(performance.now() - started);
+    return block;
+  };
 
   for (const item of questions) {
-    const started = performance.now();
-    const block = await recallMemory(
-      {
-        chatId,
-        botId: opts.botId,
-        text: item.question,
-        recent: [],
-        transcriptIds: new Set(),
-        now: new Date(),
-      },
-      opts,
+    const block = await timed(() =>
+      recallMemory(
+        {
+          chatId,
+          botId: opts.botId,
+          text: item.question,
+          recent: [],
+          transcriptIds: new Set(),
+          now: new Date(),
+        },
+        opts,
+      ),
     );
-    times.push(performance.now() - started);
 
     if (item.goldMessageIds.length === 0) {
       withoutAnswer++;
@@ -185,10 +274,50 @@ export async function runEval(
     }
   }
 
+  // запись из того же дня, скорее всего, пересказ этого самого разговора
+  const tz = getConfig().timezoneOffsetHours;
+  const noisy = async (sample: NoiseSample) => {
+    const now = new Date(sample.date * 1000);
+    const block = await timed(() =>
+      recallMemory(
+        {
+          chatId,
+          botId: opts.botId,
+          speakerId: sample.fromId,
+          text: sample.text,
+          parent: sample.parent,
+          recent: [],
+          transcriptIds: new Set([sample.id]),
+          now,
+        },
+        opts,
+      ),
+    );
+    const day = localDay(now, tz);
+    return block.items.some((item) => item.date !== day);
+  };
+  const share = async (samples: NoiseSample[]) => {
+    let count = 0;
+    for (const sample of samples) {
+      if (await noisy(sample)) {
+        count++;
+      }
+    }
+    return samples.length ? count / samples.length : 0;
+  };
+  const { all, toBot } = noiseSamples(chatId, {
+    ...(opts.noise ?? { count: NOISE_SAMPLES, seed: NOISE_SEED }),
+    botId: opts.botId,
+  });
+
+  const noise = await share(all);
+  const noiseToBot = await share(toBot);
   times.sort((a, b) => a - b);
   return {
     hitAt3: withAnswer ? hits / withAnswer : 0,
     abstention: withoutAnswer ? abstained / withoutAnswer : 1,
+    noise,
+    noiseToBot,
     p50ms: percentile(times, 0.5),
     p95ms: percentile(times, 0.95),
   };

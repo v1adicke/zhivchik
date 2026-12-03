@@ -13,8 +13,8 @@ import {
 const EVAL_FILE = "data/memory-eval.json";
 
 const USAGE = `Использование:
-  bun run memory:eval generate [--count 200] [--chat <id>] [--db <путь>]
-  bun run memory:eval run [--db <путь>]`;
+  bun run memory:eval generate [--count 200] [--chat <id>] [--db <путь>] [--file <путь>]
+  bun run memory:eval run [--db <путь>] [--file <путь>]`;
 
 const MODES = [
   { name: "только FTS", channels: { fts: true, vector: false } },
@@ -57,26 +57,37 @@ async function generate(args: string[]): Promise<void> {
   await open(args);
   const count = Number(flag(args, "--count") ?? 200);
   const chatId = flag(args, "--chat") ?? biggestChat();
+  const path = flag(args, "--file") ?? EVAL_FILE;
 
   console.log(`Придумываю ${count} вопросов по чату ${chatId}`);
   const questions = await generateEvalSet(chatId, { count });
   const file: EvalFile = { chatId, questions };
-  await mkdir(dirname(EVAL_FILE), { recursive: true });
-  await Bun.write(EVAL_FILE, JSON.stringify(file, null, 2));
+  await mkdir(dirname(path), { recursive: true });
+  await Bun.write(path, JSON.stringify(file, null, 2));
   const none = questions.filter((q) => q.kind === "none").length;
   console.log(
-    `Готово: ${questions.length} вопросов, из них ${none} без ответа, в ${EVAL_FILE}`,
+    `Готово: ${questions.length} вопросов, из них ${none} без ответа, в ${path}`,
   );
 }
 
 const percent = (value: number) => `${Math.round(value * 100)}%`;
 
 function table(rows: { name: string; result: EvalResult }[]): string {
-  const header = ["режим", "hit@3", "без ответа", "p50, мс", "p95, мс"];
+  const header = [
+    "режим",
+    "hit@3",
+    "без ответа",
+    "шум",
+    "шум боту",
+    "p50, мс",
+    "p95, мс",
+  ];
   const body = rows.map(({ name, result }) => [
     name,
     percent(result.hitAt3),
     percent(result.abstention),
+    percent(result.noise),
+    percent(result.noiseToBot),
     String(Math.round(result.p50ms)),
     String(Math.round(result.p95ms)),
   ]);
@@ -89,11 +100,12 @@ function table(rows: { name: string; result: EvalResult }[]): string {
 }
 
 async function run(args: string[]): Promise<void> {
-  if (!existsSync(EVAL_FILE)) {
-    throw new Error(`Нет ${EVAL_FILE}, сначала запусти generate`);
+  const path = flag(args, "--file") ?? EVAL_FILE;
+  if (!existsSync(path)) {
+    throw new Error(`Нет ${path}, сначала запусти generate`);
   }
   await open(args);
-  const { chatId, questions } = (await Bun.file(EVAL_FILE).json()) as EvalFile;
+  const { chatId, questions } = (await Bun.file(path).json()) as EvalFile;
 
   // как в боте: его имена не открывают память
   const tokenId = Number(process.env.TELEGRAM_API_KEY?.split(":")[0]);
