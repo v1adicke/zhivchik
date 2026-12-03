@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { indexTerms, searchTerms } from "../text-search";
 import { getMemoryDb } from "./db";
 import { clearNotes, pendingNotes } from "./notes";
-import { addAlias, personName } from "./people";
+import { addAlias, aliasesChanged, personName } from "./people";
 import { invalidateVectorCache } from "./vector-cache";
 import type {
   CardLine,
@@ -526,6 +526,7 @@ export function undoLastSleep(chatId: number | string): UndoResult {
       id,
       key,
     ]);
+    aliasesChanged();
     for (const table of ["people_lines", "lore"]) {
       db.run(
         `UPDATE ${table} SET until = NULL, closed_by = NULL, close_reason = NULL
@@ -572,6 +573,7 @@ export function clearDerived(chatId: number | string): void {
       db.run(`DELETE FROM ${table} WHERE chat_id = ?`, [key]);
     }
     db.run("DELETE FROM aliases WHERE chat_id = ? AND origin = 'sleep'", [key]);
+    aliasesChanged();
   })();
   invalidateVectorCache(key);
 }
