@@ -20,7 +20,7 @@ import {
 import { getResetMessageId, searchArchive } from "./archive";
 import { findDateRange, localDay } from "./dates";
 import { getMemoryDb } from "./db";
-import { pendingNotes } from "./notes";
+import { pendingNotes, type Note } from "./notes";
 import {
   aliasesVersion,
   chatAliases,
@@ -87,10 +87,18 @@ export const RECALL_TUNING = {
   recencyBoost: 0.1,
   /** За столько дней прибавка за свежесть падает в e раз. */
   recencyDays: 365,
-  /** Длиннее блок памяти не бывает, лишнее отрезается. */
-  blockCharBudget: 10_000,
+  /**
+   * Пункты и сегодняшние реплики вместе не длиннее этого, лишнее отрезается.
+   * Три пункта с цитатами это около 3 000 знаков, три реплики еще 1 000-1 500:
+   * 6 000 берет их с запасом и все равно не раздувает промпт.
+   */
+  recallCharBudget: 6_000,
+  /** Свежие просьбы «запомни» и «забудь» в промпте не длиннее этого, новые важнее старых. */
+  notesCharBudget: 3_000,
 };
 
+/** Приставка строки просьбы в промпте и перенос строки. */
+const NOTE_ROW = 15;
 const CARD_LINES = 12;
 const CANDIDATES = 20;
 /** Дальше стольких векторов не идем: узкие даты иначе перебирают всю память. */
@@ -789,7 +797,7 @@ export async function recallMemory(
     lastSleptMessageId(key) ?? -1,
     getResetMessageId(key) ?? -1,
   );
-  const notes = pendingNotes(key);
+  const notes = newestWithin(pendingNotes(key), RECALL_TUNING.notesCharBudget);
   const block: MemoryBlock = {
     digest: getDigest(key),
     cards: cardsFor(key, input, named, hidden),
@@ -803,26 +811,43 @@ export async function recallMemory(
       : [],
     remember: notes
       .filter((note) => note.kind === "remember")
-      .map((note) =>
-        note.authorId === undefined
-          ? note.text
-          : `${personName(key, note.authorId)}: ${note.text}`,
-      ),
+      .map((note) => rememberText(key, note)),
     forget: notes
       .filter((note) => note.kind === "forget")
       .map((note) => note.text),
     injected: [],
   };
 
-  const size = () => renderMemoryBlock(block, "")?.length ?? 0;
-  while (block.today.length && size() > RECALL_TUNING.blockCharBudget) {
+  const size = () =>
+    renderMemoryBlock(
+      { ...block, digest: undefined, cards: [], remember: [], forget: [] },
+      "",
+    )?.length ?? 0;
+  while (block.today.length && size() > RECALL_TUNING.recallCharBudget) {
     block.today.shift();
   }
-  while (block.items.length && size() > RECALL_TUNING.blockCharBudget) {
+  while (block.items.length && size() > RECALL_TUNING.recallCharBudget) {
     block.items.pop();
   }
   block.injected = block.items.map((item) => item.ref);
   return block;
+}
+
+function rememberText(key: string, note: Note): string {
+  return note.authorId === undefined
+    ? note.text
+    : `${personName(key, note.authorId)}: ${note.text}`;
+}
+
+/** Идут от новых к старым, пока влезают в лимит; порядок на выходе прежний. */
+function newestWithin(notes: Note[], limit: number): Note[] {
+  let used = 0;
+  let from = notes.length;
+  while (from > 0 && used + NOTE_ROW + notes[from - 1]!.text.length <= limit) {
+    from--;
+    used += NOTE_ROW + notes[from]!.text.length;
+  }
+  return notes.slice(from);
 }
 
 /** Незваному режиму память нужна только как общий фон. */

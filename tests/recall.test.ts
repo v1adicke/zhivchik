@@ -10,6 +10,7 @@ import {
   openMemoryDb,
   recallMemory,
   recordMentions,
+  renderMemoryBlock,
   rememberMessage,
   writeSleep,
   type EmbedFn,
@@ -977,5 +978,136 @@ describe("the bot's own name", () => {
     expect(detectMentions(block, "космос это моя тема")).toEqual(
       block.injected,
     );
+  });
+});
+
+describe("the block budget", () => {
+  const FULL_NOTE = "длинная просьба про что-то важное ".repeat(10).trim();
+
+  function addNotes(count: number, text = (i: number) => `${FULL_NOTE} ${i}`) {
+    for (let i = 1; i <= count; i++) {
+      getMemoryDb().run(
+        `INSERT INTO notes (chat_id, kind, text, author_id, created_at)
+         VALUES ('1', ?, ?, 7, 'x')`,
+        [i % 2 ? "remember" : "forget", text(i)],
+      );
+    }
+  }
+
+  function seedPelmeniItems(count: number, digest = "выжимка") {
+    const story = "лепили пельмени всей компанией, тесто вышло на славу. ";
+    return writeSleep(
+      1,
+      {
+        ...writeWithEpisodes(
+          Array.from({ length: count }, (_, i) => ({
+            tags: ["пельмени"],
+            text: `${story.repeat(8)}${i}`,
+            participants: [7],
+            firstMessageId: (i + 1) * 10 + 1,
+            lastMessageId: (i + 1) * 10 + 10,
+            quotes: [1, 2, 3].map((n) => ({
+              messageId: (i + 1) * 10 + n,
+              text: `реплика про тесто и начинку, номер ${n} ${"ну ".repeat(30)}`,
+            })),
+          })),
+        ),
+        digest,
+      },
+      meta({ toMessageId: 100 }),
+    );
+  }
+
+  test("a big digest, many notes and full cards do not starve items", async () => {
+    [
+      [7, "Федя"],
+      [8, "Боря"],
+      [9, "Вера"],
+      [10, "Гена"],
+    ].forEach(([fromId, from], index) =>
+      rememberMessage(
+        1,
+        msg({ id: index + 1, fromId: fromId as number, from: from as string }),
+      ),
+    );
+    seedPelmeniItems(3, "выжимка ".repeat(500).trim());
+    writeSleep(
+      1,
+      {
+        ...emptyWrite(),
+        cardLines: {
+          add: [7, 8, 9, 10].flatMap((id) =>
+            Array.from({ length: 12 }, (_, i) =>
+              cardLine(
+                id,
+                `строка карточки номер ${i} ${"и еще немного ".repeat(8)}`,
+              ),
+            ),
+          ),
+          close: [],
+        },
+        aliases: [{ personId: 9, alias: "фикус" }],
+      },
+      meta({ fromMessageId: 101, toMessageId: 101 }),
+    );
+    addNotes(20);
+
+    const block = await recall({
+      text: "фикус, Гена, давай про пельмени",
+      speakerId: 7,
+      addresseeId: 8,
+    });
+    expect(block.digest?.length).toBeGreaterThan(3_900);
+    expect(block.cards).toHaveLength(4);
+    expect(block.items).toHaveLength(3);
+    expect(block.injected).toHaveLength(3);
+  });
+
+  test("notes keep the newest within their own cap", async () => {
+    addNotes(20);
+    const block = await recall({ text: "как дела" });
+    const kept = [...block.remember, ...block.forget];
+    const rendered = renderMemoryBlock(block, "") ?? "";
+    const requests = rendered.slice(rendered.indexOf("Свежие просьбы:"));
+    expect(requests.length).toBeLessThanOrEqual(3_100);
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.length).toBeLessThan(20);
+    expect(kept.some((text) => text.endsWith(" 20"))).toBe(true);
+    expect(kept.some((text) => text.endsWith(" 1"))).toBe(false);
+    const numbers = kept.map((text) => Number(text.split(" ").at(-1)));
+    expect(Math.min(...numbers)).toBe(21 - kept.length);
+    expect(
+      getMemoryDb().query("SELECT count(*) AS n FROM notes").get(),
+    ).toEqual({ n: 20 });
+  });
+
+  test("short notes all stay", async () => {
+    addNotes(5, (i) => `заметка ${i}`);
+    const block = await recall({ text: "как дела" });
+    expect(block.remember).toHaveLength(3);
+    expect(block.forget).toHaveLength(2);
+  });
+
+  test("when the recall part is too big today goes before items", async () => {
+    const long = "очень длинный рассказ ".repeat(200);
+    writeSleep(
+      1,
+      writeWithEpisodes(
+        [1, 2, 3].map((i) => ({
+          tags: ["пельмени"],
+          text: `${long}${i}`,
+          firstMessageId: i * 10 + 1,
+          lastMessageId: i * 10 + 10,
+        })),
+      ),
+      meta({ toMessageId: 100 }),
+    );
+    for (let id = 101; id <= 103; id++) {
+      rememberMessage(1, msg({ id, text: `пельмени ${long}` }));
+    }
+    const block = await recall({ text: "длинный рассказ про пельмени" });
+    expect(block.today).toEqual([]);
+    expect(block.items.length).toBeGreaterThan(0);
+    expect(block.items.length).toBeLessThan(3);
   });
 });
