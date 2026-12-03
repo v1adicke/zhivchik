@@ -200,8 +200,8 @@ function seedEverydayMemory(): {
     },
     {
       ...write.episodes[0]!,
-      text: pick(EVERYDAY, 12).join(" "),
-      tags: pick(THINGS, 2),
+      text: "чинил старый велосипед в гараже",
+      tags: ["велосипед"],
       participants: [11],
     },
   );
@@ -245,26 +245,28 @@ test("a big everyday memory stays out of neutral messages", async () => {
     });
   }
 
-  expect(await refs({ text: "когда снова на сплав?", recent })).toEqual([
-    `episode:${seeded.rafting}`,
-  ]);
-  expect(await refs({ text: "у кого там тыквы?", recent })).toEqual([
+  // в большой памяти одного слова мало, даже если это тег
+  expect(await refs({ text: "когда снова на сплав?", recent })).toEqual([]);
+  expect(
+    await refs({ text: "когда снова на сплав на байдарках?", recent }),
+  ).toEqual([`episode:${seeded.rafting}`]);
+  expect(await refs({ text: "кто там выращивает тыквы?", recent })).toEqual([
     `lore:${seeded.pumpkin}`,
   ]);
-  expect(await refs({ text: "фикус, ты где?", recent })).toEqual([
-    `episode:${seeded.gena}`,
-  ]);
+  expect(await refs({ text: "фикус, ты где?", recent })).toEqual([]);
+  expect(
+    await refs({ text: "фикус, как там велосипед в гараже?", recent }),
+  ).toEqual([`episode:${seeded.gena}`]);
 }, 30_000);
 
 test("only the target and its reply parent open the gate", async () => {
   const seeded = seedEverydayMemory();
   const text = "а ты что думаешь?";
-  expect(await refs({ text, recent: ["погнали в субботу на сплав"] })).toEqual(
-    [],
-  );
-  expect(
-    await refs({ text, parent: "погнали в субботу на сплав", recent: [] }),
-  ).toEqual([`episode:${seeded.rafting}`]);
+  const plan = "погнали в субботу на сплав на байдарках";
+  expect(await refs({ text, recent: [plan] })).toEqual([]);
+  expect(await refs({ text, parent: plan, recent: [] })).toEqual([
+    `episode:${seeded.rafting}`,
+  ]);
 }, 30_000);
 
 test("an episode passes on a tag hit and brings its quotes", async () => {
@@ -567,7 +569,8 @@ test("a long block loses today first, then the weakest items", async () => {
   for (let id = 101; id <= 103; id++) {
     rememberMessage(1, msg({ id, text: `пельмени ${long}` }));
   }
-  const block = await recall({ text: "пельмени" });
+  // в архиве всего три сообщения, и все про пельмени: одного слова мало
+  const block = await recall({ text: "длинный рассказ про пельмени" });
   expect(block.today).toEqual([]);
   expect(block.items.length).toBeLessThan(3);
   expect(block.items.length).toBeGreaterThan(0);
@@ -587,12 +590,14 @@ test("recall stays fast on a big chat", async () => {
     "ремонт",
     "концерт",
   ];
+  // слова из списка есть в каждом десятом сообщении, это слова этого чата
   getMemoryDb().transaction(() => {
     for (let id = 1; id <= 50_000; id++) {
-      rememberMessage(
-        1,
-        msg({ id, text: `сообщение ${id} про ${words[id % words.length]}` }),
-      );
+      const text =
+        id % 10_000 === 0
+          ? `шаверма с сыром ${id}`
+          : `сообщение ${id} про ${words[id % words.length]}`;
+      rememberMessage(1, msg({ id, text }));
     }
   })();
   writeSleep(
@@ -601,7 +606,10 @@ test("recall stays fast on a big chat", async () => {
       Array.from({ length: 5_000 }, (_, i) => ({
         date: `2026-${String((i % 11) + 1).padStart(2, "0")}-${String((i % 28) + 1).padStart(2, "0")}`,
         text: `эпизод ${i} про ${words[i % words.length]}`,
-        tags: [words[i % words.length]!],
+        tags: [
+          words[i % words.length]!,
+          ...(i % 100 === 0 ? ["шаверма", "сыр"] : []),
+        ],
         firstMessageId: i * 10 + 1,
         lastMessageId: i * 10 + 10,
       })),
@@ -611,7 +619,7 @@ test("recall stays fast on a big chat", async () => {
   );
 
   const started = performance.now();
-  const block = await recallMemory(input({ text: "пельмени в мае" }), {
+  const block = await recallMemory(input({ text: "шаверма с сыром в мае" }), {
     channels: { fts: true, vector: false },
   });
   expect(performance.now() - started).toBeLessThan(200);
@@ -787,11 +795,14 @@ describe("the bot's own name", () => {
       },
       meta(),
     );
-    expect(await refs({ text: "Аня" })).toEqual([]);
-    expect(await refs({ text: "Боря" })).toEqual([`lore:${loreIds[0]}`]);
+    expect(await refs({ text: "Боря" })).toEqual([]);
+    expect(await refs({ text: "Аня, что с гитарой?" })).toEqual([]);
+    expect(await refs({ text: "Боря, что с гитарой?" })).toEqual([
+      `lore:${loreIds[0]}`,
+    ]);
   });
 
-  test("a real person still opens their episode", async () => {
+  test("a real person with a topic still opens their episode", async () => {
     const id = writeSleep(
       1,
       writeWithEpisodes([
@@ -799,7 +810,8 @@ describe("the bot's own name", () => {
       ]),
       meta(),
     ).episodeIds[0]!;
-    expect(await refs({ text: "Аня", botId: BOT_ID })).toEqual([
+    expect(await refs({ text: "Аня", botId: BOT_ID })).toEqual([]);
+    expect(await refs({ text: "Аня, как кино?", botId: BOT_ID })).toEqual([
       `episode:${id}`,
     ]);
   });
