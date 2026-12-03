@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { MockLanguageModelV3 } from "ai/test";
 import { setConfig } from "../src/config";
-import { generateEvalSet, noiseSamples, runEval } from "../src/memory/eval";
+import {
+  generateEvalSet,
+  noiseSamples,
+  recallProbes,
+  runEval,
+} from "../src/memory/eval";
 import {
   closeMemoryDb,
   hideMessages,
@@ -177,7 +182,7 @@ function seedDay(): void {
 
 const noiseOnly = { channels: { fts: true, vector: false }, botId: BOT_ID };
 
-test("noise counts only items from another day", async () => {
+test("noise counts only items from earlier days", async () => {
   seedDay();
   writeSleep(
     1,
@@ -195,6 +200,8 @@ test("noise counts only items from another day", async () => {
     1,
     writeWithEpisodes([
       { date: "2026-10-01", tags: ["палатка"], text: "забыли палатку" },
+      // запись из будущего тогда еще не существовала
+      { date: "2026-11-20", tags: ["байдарка"], text: "снова на сплав" },
     ]),
     meta(),
   );
@@ -220,4 +227,37 @@ test("noise samples are the same for a seed", () => {
   expect(every.all.find((s) => s.id === 7)?.parent).toBe(
     "скоро лето, пора собираться в поход",
   );
+});
+
+test("the recall probe asks for the rarest one-word tag", async () => {
+  seedChat(1, 30);
+  const { episodeIds } = writeSleep(
+    1,
+    writeWithEpisodes([
+      { tags: ["реплика", "пельмени", "привет как дела"], text: "лепили" },
+      {
+        tags: ["привет как дела"],
+        text: "здоровались",
+        firstMessageId: 11,
+        lastMessageId: 20,
+      },
+      {
+        tags: ["ссора"],
+        text: "поссорились",
+        sensitive: true,
+        firstMessageId: 21,
+        lastMessageId: 30,
+      },
+    ]),
+    meta(),
+  );
+  const probes = recallProbes("1", { count: 10, seed: 1 });
+  expect(probes).toEqual([
+    { episodeId: episodeIds[0]!, text: "помнишь пельмени?" },
+  ]);
+  expect(recallProbes("1", { count: 10, seed: 2 })).toEqual(probes);
+  const result = await runEval("1", [], {
+    channels: { fts: true, vector: false },
+  });
+  expect(result.recallProbe).toBe(1);
 });

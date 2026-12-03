@@ -3,11 +3,17 @@ import { z } from "zod";
 import { getServiceModel } from "../ai/model-registry";
 import { getConfig } from "../config";
 import type { SavedMessage } from "../session";
+import { searchTerms } from "../text-search";
 import { randomWindows } from "./archive";
 import { botNames, withoutBot } from "./bot-names";
 import { localDay } from "./dates";
 import { getMemoryDb } from "./db";
-import { recallMemory, type MemoryBlock } from "./recall";
+import {
+  commonStem,
+  recallMemory,
+  stemRarity,
+  type MemoryBlock,
+} from "./recall";
 import { providerOptions } from "./sleep";
 import { getEpisode } from "./store";
 import type { EmbedFn } from "./vectors";
@@ -19,6 +25,7 @@ const NONE_SHARE = 5;
 const NOISE_SAMPLES = 300;
 const NOISE_SEED = 1;
 const NOISE_MIN_CHARS = 15;
+const PROBES = 300;
 
 export type EvalQuestion = {
   question: string;
@@ -33,8 +40,19 @@ export type EvalResult = {
   noise: number;
   /** То же для сообщений боту: ответов ему и сообщений с его именем. */
   noiseToBot: number;
+  /** Доля эпизодов, которые находит «помнишь <самый редкий тег>?». */
+  recallProbe: number;
   p50ms: number;
   p95ms: number;
+};
+
+/** «помнишь <тег>?» к случайному эпизоду. */
+export type RecallProbe = { episodeId: number; text: string };
+
+export type EvalSamples = {
+  all: NoiseSample[];
+  toBot: NoiseSample[];
+  probes: RecallProbe[];
 };
 
 export type NoiseSample = {
@@ -156,15 +174,24 @@ function seeded(seed: number): () => number {
   };
 }
 
+function shuffle<T>(items: T[], seed: number): T[] {
+  const random = seeded(seed);
+  for (let i = items.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [items[i], items[j]] = [items[j]!, items[i]!];
+  }
+  return items;
+}
+
 /** Случайные сообщения чата не от бота и отдельно сообщения боту. */
 export function noiseSamples(
   chatId: string,
   opts: { count: number; seed: number; botId?: number },
 ): { all: NoiseSample[]; toBot: NoiseSample[] } {
-  const rows = getMemoryDb()
+  const db = getMemoryDb();
+  const ids = db
     .query(
-      `SELECT m.id, m.from_id, m.text, m.date, p.text AS parent,
-         COALESCE(p.is_from_me = 1 OR p.from_id = ?2, 0) AS reply
+      `SELECT m.id, COALESCE(p.is_from_me = 1 OR p.from_id = ?2, 0) AS reply
        FROM messages m
        LEFT JOIN messages p ON p.chat_id = m.chat_id
          AND p.id = m.reply_to_message_id AND p.hidden = 0
@@ -174,37 +201,98 @@ export function noiseSamples(
     )
     .all(chatId, opts.botId ?? null, NOISE_MIN_CHARS) as {
     id: number;
-    from_id: number | null;
-    text: string;
-    date: number;
-    parent: string | null;
     reply: number;
   }[];
+  const fetch = db.query(
+    `SELECT m.id, m.from_id, m.text, m.date, p.text AS parent
+     FROM messages m
+     LEFT JOIN messages p ON p.chat_id = m.chat_id
+       AND p.id = m.reply_to_message_id AND p.hidden = 0
+     WHERE m.chat_id = ? AND m.id = ?`,
+  );
+  const sample = (id: number): NoiseSample => {
+    const row = fetch.get(chatId, id) as {
+      id: number;
+      from_id: number | null;
+      text: string;
+      date: number;
+      parent: string | null;
+    };
+    return {
+      id: row.id,
+      fromId: row.from_id ?? undefined,
+      text: row.text,
+      parent: row.parent ?? undefined,
+      date: row.date,
+    };
+  };
 
-  const random = seeded(opts.seed);
-  for (let i = rows.length - 1; i > 0; i--) {
-    const j = Math.floor(random() * (i + 1));
-    [rows[i], rows[j]] = [rows[j]!, rows[i]!];
-  }
-
+  shuffle(ids, opts.seed);
+  const all = ids.slice(0, opts.count).map((row) => sample(row.id));
   const names = botNames(chatId, { id: opts.botId });
   const toBot: NoiseSample[] = [];
-  const samples = rows.map((row) => ({
-    id: row.id,
-    fromId: row.from_id ?? undefined,
-    text: row.text,
-    parent: row.parent ?? undefined,
-    date: row.date,
-  }));
-  for (const [index, row] of rows.entries()) {
+  for (const row of ids) {
     if (toBot.length >= opts.count) {
       break;
     }
-    if (row.reply === 1 || withoutBot(row.text, names) !== row.text) {
-      toBot.push(samples[index]!);
+    const candidate = sample(row.id);
+    if (
+      row.reply === 1 ||
+      withoutBot(candidate.text, names) !== candidate.text
+    ) {
+      toBot.push(candidate);
     }
   }
-  return { all: samples.slice(0, opts.count), toBot };
+  return { all, toBot };
+}
+
+/** Случайные эпизоды и самый редкий однословный тег каждого, без имен бота и частых слов. */
+export function recallProbes(
+  chatId: string,
+  opts: { count: number; seed: number; botId?: number },
+): RecallProbe[] {
+  const rows = getMemoryDb()
+    .query(
+      `SELECT id, tags FROM episodes
+       WHERE chat_id = ? AND forgotten = 0 AND sensitive = 0 ORDER BY id`,
+    )
+    .all(chatId) as { id: number; tags: string }[];
+  const names = botNames(chatId, { id: opts.botId });
+  const probes: RecallProbe[] = [];
+  for (const row of shuffle(rows, opts.seed)) {
+    if (probes.length >= opts.count) {
+      break;
+    }
+    const [rarest] = (JSON.parse(row.tags) as string[])
+      .filter((tag) => withoutBot(tag, names) === tag)
+      .flatMap((tag) => {
+        const terms = searchTerms(tag);
+        return terms.length === 1 && !commonStem(terms[0]!)
+          ? [{ tag, rarity: stemRarity(terms[0]!) }]
+          : [];
+      })
+      .sort((a, b) => b.rarity - a.rarity);
+    if (rarest) {
+      probes.push({ episodeId: row.id, text: `помнишь ${rarest.tag}?` });
+    }
+  }
+  return probes;
+}
+
+/** Выборки одного прогона: одни и те же для всех режимов. */
+export function evalSamples(
+  chatId: string,
+  opts: { botId?: number; count?: number; seed?: number } = {},
+): EvalSamples {
+  const pick = {
+    count: opts.count ?? NOISE_SAMPLES,
+    seed: opts.seed ?? NOISE_SEED,
+    botId: opts.botId,
+  };
+  return {
+    ...noiseSamples(chatId, pick),
+    probes: recallProbes(chatId, { ...pick, count: opts.count ?? PROBES }),
+  };
 }
 
 export async function runEval(
@@ -214,7 +302,7 @@ export async function runEval(
     channels: { fts: boolean; vector: boolean };
     embed?: EmbedFn;
     botId?: number;
-    noise?: { count: number; seed: number };
+    samples?: EvalSamples;
   },
 ): Promise<EvalResult> {
   let hits = 0;
@@ -274,7 +362,6 @@ export async function runEval(
     }
   }
 
-  // запись из того же дня, скорее всего, пересказ этого самого разговора
   const tz = getConfig().timezoneOffsetHours;
   const noisy = async (sample: NoiseSample) => {
     const now = new Date(sample.date * 1000);
@@ -293,8 +380,9 @@ export async function runEval(
         opts,
       ),
     );
+    // запись своего дня скорее пересказ этого разговора, а будущей тогда еще не было
     const day = localDay(now, tz);
-    return block.items.some((item) => item.date !== day);
+    return block.items.some((item) => item.date < day);
   };
   const share = async (samples: NoiseSample[]) => {
     let count = 0;
@@ -305,19 +393,34 @@ export async function runEval(
     }
     return samples.length ? count / samples.length : 0;
   };
-  const { all, toBot } = noiseSamples(chatId, {
-    ...(opts.noise ?? { count: NOISE_SAMPLES, seed: NOISE_SEED }),
-    botId: opts.botId,
-  });
+  const samples = opts.samples ?? evalSamples(chatId, { botId: opts.botId });
+  const noise = await share(samples.all);
+  const noiseToBot = await share(samples.toBot);
 
-  const noise = await share(all);
-  const noiseToBot = await share(toBot);
+  let found = 0;
+  for (const probe of samples.probes) {
+    const block = await recallMemory(
+      {
+        chatId,
+        botId: opts.botId,
+        text: probe.text,
+        recent: [],
+        transcriptIds: new Set(),
+        now: new Date(),
+      },
+      opts,
+    );
+    if (block.items.some((item) => item.ref === `episode:${probe.episodeId}`)) {
+      found++;
+    }
+  }
   times.sort((a, b) => a - b);
   return {
     hitAt3: withAnswer ? hits / withAnswer : 0,
     abstention: withoutAnswer ? abstained / withoutAnswer : 1,
     noise,
     noiseToBot,
+    recallProbe: samples.probes.length ? found / samples.probes.length : 0,
     p50ms: percentile(times, 0.5),
     p95ms: percentile(times, 0.95),
   };

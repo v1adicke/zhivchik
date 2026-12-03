@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { initConfig } from "../config";
 import { getMemoryDb, openMemoryDb } from "./db";
 import {
+  evalSamples,
   generateEvalSet,
   runEval,
   type EvalQuestion,
@@ -79,6 +80,7 @@ function table(rows: { name: string; result: EvalResult }[]): string {
     "без ответа",
     "шум",
     "шум боту",
+    "помнишь тег",
     "p50, мс",
     "p95, мс",
   ];
@@ -88,6 +90,7 @@ function table(rows: { name: string; result: EvalResult }[]): string {
     percent(result.abstention),
     percent(result.noise),
     percent(result.noiseToBot),
+    percent(result.recallProbe),
     String(Math.round(result.p50ms)),
     String(Math.round(result.p95ms)),
   ]);
@@ -111,6 +114,7 @@ async function run(args: string[]): Promise<void> {
   const tokenId = Number(process.env.TELEGRAM_API_KEY?.split(":")[0]);
   const botId = Number.isInteger(tokenId) && tokenId > 0 ? tokenId : undefined;
 
+  const samples = evalSamples(chatId, { botId });
   const rows = [];
   for (const mode of MODES) {
     rows.push({
@@ -118,6 +122,7 @@ async function run(args: string[]): Promise<void> {
       result: await runEval(chatId, questions, {
         channels: mode.channels,
         botId,
+        samples,
       }),
     });
   }
