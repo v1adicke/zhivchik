@@ -667,6 +667,18 @@ export function countDerived(chatId: number | string): {
   };
 }
 
+/** Сколько записей может совпасть с сообщением; забытые эпизоды тоже, зато счет идет по индексу. */
+export function countEntries(chatId: number | string): number {
+  const row = getMemoryDb()
+    .query(
+      `SELECT (SELECT COUNT(*) FROM episodes WHERE chat_id = ?1)
+         + (SELECT COUNT(*) FROM lore WHERE chat_id = ?1 AND closed_by IS NULL)
+         AS n`,
+    )
+    .get(chatKey(chatId)) as { n: number };
+  return row.n;
+}
+
 export function forgetList(
   chatId: number | string,
 ): { text: string; authorId?: number; createdAt: string }[] {

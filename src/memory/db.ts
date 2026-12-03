@@ -215,6 +215,9 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE episodes ADD COLUMN forgotten INTEGER NOT NULL DEFAULT 0;
   `,
+  `
+  CREATE VIRTUAL TABLE messages_vocab USING fts5vocab(messages_fts, 'row');
+  `,
 ];
 
 let current: Database | undefined;

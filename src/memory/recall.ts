@@ -9,8 +9,10 @@ import { getMemoryDb } from "./db";
 import { pendingNotes } from "./notes";
 import { personAliases, personName, resolvePeople } from "./people";
 import { renderMemoryBlock } from "./prompts";
+import { archiveStats, type ArchiveStats } from "./rarity";
 import {
   activeCard,
+  countEntries,
   getDigest,
   getEpisode,
   getLoreItem,
@@ -20,17 +22,46 @@ import {
   searchLore,
 } from "./store";
 import type { Episode, LoreItem, Subject } from "./types";
-import { embedQuery, hasVectors, searchVectors, type EmbedFn } from "./vectors";
+import { embedQuery, hasVectors, vectorScores, type EmbedFn } from "./vectors";
 
 export const RECALL_TUNING = {
+  /** Больше пунктов памяти за раз не вставляется. */
   maxItems: 3,
+  /** Больше карточек людей за раз не вставляется. */
   maxCards: 4,
+  /** Столько часов не повторяется то, что бот уже сказал. */
   cooldownHours: 24,
+  /** Столько сегодняшних сообщений из архива. */
   todayLimit: 3,
-  rrfK: 60,
+  /** Воображаемые сообщения, где слово было один раз: в молодом чате слово не кажется ни редким, ни частым. */
+  pseudoMessages: 10_000,
+  /** Запись памяти по длине как столько сообщений: слово весит, насколько оно реже случайного попадания в запись. */
+  entryMessages: 20,
+  /** Слово чаще, чем в одном сообщении из стольких, считается словом этого чата. */
+  commonEvery: 250,
+  /** Во столько раз больше весит слово, которое совпало целым тегом или триггером. */
+  tagWeight: 1.5,
+  /** Столько редкости сверх ln(числа записей) хватает, чтобы запись прошла сама. */
+  minEvidence: 6.5,
+  /** Столько хватает, если в записи есть названный человек. */
+  minPersonEvidence: 4,
+  /** Столько хватает, если прямо просят вспомнить. */
+  minRecallEvidence: 5,
+  /** Столько самых редких слов идет в поиск по словам. */
+  maxQueryTerms: 16,
+  /** С просьбой вспомнить пускает и такое сходство по смыслу. */
   minVectorScore: 0.5,
-  /** Сколько разных слов сообщения должно совпасть, если нет тега, триггера или имени. */
-  minSharedTerms: 2,
+  /** Столько очков оценки дает сходство по смыслу 1.0. */
+  vectorWeight: 10,
+  /** Вес слов из последних реплик: они только сортируют. */
+  contextWeight: 0.5,
+  /** На столько меняет оценку каждая ступень важности от средней. */
+  importanceStep: 0.05,
+  /** На столько свежая запись весит больше старой. */
+  recencyBoost: 0.1,
+  /** За столько дней прибавка за свежесть падает в e раз. */
+  recencyDays: 365,
+  /** Длиннее блок памяти не бывает, лишнее отрезается. */
   blockCharBudget: 10_000,
 };
 
@@ -121,11 +152,21 @@ type Entry = {
 
 type Candidate = {
   entry: Entry;
-  rrf: number;
   vectorScore: number;
 };
 
-type Hit = { entry: Entry; score: number };
+/** Сумма редкости слов цели, которые есть в записи. */
+type Evidence = {
+  /** Слова темы, без имен названных людей. */
+  topic: number;
+  /** Имена названных людей: только для порядка. */
+  names: number;
+  /** Слова последних реплик: только для порядка. */
+  context: number;
+  /** Тег или триггер, совпавший целиком. */
+  tag?: string;
+};
+
 type Scored = { entry: Entry; reason: string; score: number };
 
 function fromEpisode(episode: Episode): Entry {
@@ -188,16 +229,22 @@ function inRange(
     : entry.date <= days.toDay;
 }
 
-/** Слова фразы без имен бота, у стеммов цели они уже вырезаны. */
-function hasPhrase(
-  stems: Set<string>,
-  phrase: string,
-  skip: Set<string> = new Set(),
-): boolean {
-  const parts = indexTerms(phrase)
-    .split(" ")
-    .filter((part) => part && !skip.has(part));
+function hasPhrase(stems: Set<string>, phrase: string): boolean {
+  const parts = indexTerms(phrase).split(" ").filter(Boolean);
   return parts.length > 0 && parts.every((part) => stems.has(part));
+}
+
+/** Доля сообщений архива со стеммом, сглаженная воображаемыми сообщениями. */
+function shareOf(stats: ArchiveStats, stem: string): number {
+  return (stats.docs(stem) + 1) / (stats.total + RECALL_TUNING.pseudoMessages);
+}
+
+/** Минус логарифм шанса, что стемм попал в запись случайно. */
+function rarityOf(stats: ArchiveStats, stem: string): number {
+  return Math.max(
+    0,
+    -Math.log(shareOf(stats, stem) * RECALL_TUNING.entryMessages),
+  );
 }
 
 /** Те же поля, что в FTS: у эпизода теги, люди, цитаты и рассказ, у лора триггеры и текст. */
@@ -210,28 +257,6 @@ function entryStems(chatId: string, entry: Entry): Set<string> {
     );
   }
   return new Set(indexTerms(fields.join(" ")).split(" "));
-}
-
-/** Одинаковые оценки делят место, иначе при равенстве решал бы порядок выдачи. */
-function addRanked(
-  candidates: Map<string, Candidate>,
-  hits: Hit[],
-  mark?: (candidate: Candidate, score: number) => void,
-): void {
-  let place = 0;
-  hits.forEach((hit, index) => {
-    if (index === 0 || hit.score !== hits[index - 1]!.score) {
-      place = index + 1;
-    }
-    const candidate = candidates.get(hit.entry.ref) ?? {
-      entry: hit.entry,
-      rrf: 0,
-      vectorScore: 0,
-    };
-    candidate.rrf += 1 / (RECALL_TUNING.rrfK + place);
-    mark?.(candidate, hit.score);
-    candidates.set(hit.entry.ref, candidate);
-  });
 }
 
 function allowed(entry: Entry, input: RecallInput): boolean {
@@ -372,74 +397,132 @@ export async function recallMemory(
     dates ? normalized.replace(dates.phrase, " ") : normalized,
     parent,
   ].join(" ");
-  const targetTerms = queryTerms(targetText).filter(notBot);
+  // частые слова этого чата ничего не говорят о теме, как и общие слова чатов
+  const stats = archiveStats();
+  const meaningful = (term: string) =>
+    notBot(term) && shareOf(stats, term) * RECALL_TUNING.commonEvery <= 1;
+  const targetTerms = queryTerms(targetText).filter(meaningful);
+  const aliases = named.flatMap((id) => personAliases(key, id)).join(" ");
+  const nameStems = new Set(indexTerms(aliases).split(" ").filter(notBot));
+  nameStems.delete("");
+  // «Сергея» и «Сергей» дают разные стеммы, а человек тот же
+  const isName = (term: string) =>
+    [...nameStems].some(
+      (name) =>
+        name === term ||
+        (Math.min(name.length, term.length) >= 3 &&
+          (name.startsWith(term) || term.startsWith(name))),
+    );
+  const topicTerms = targetTerms.filter((term) => !isName(term));
+  // в поиск идут самые редкие слова, иначе длинная простыня тормозит FTS
+  const rarest = (terms: string[]) =>
+    [...terms]
+      .sort((a, b) => rarityOf(stats, b) - rarityOf(stats, a))
+      .slice(0, RECALL_TUNING.maxQueryTerms);
+  const todayTerms = rarest(targetTerms);
   const lexicalTerms = [
-    ...new Set([
-      ...targetTerms,
-      ...searchTerms(
-        named.flatMap((id) => personAliases(key, id)).join(" "),
-      ).filter(notBot),
-    ]),
+    ...new Set([...todayTerms, ...searchTerms(aliases).filter(notBot)]),
   ];
   const contextTerms = queryTerms(recent.join(" ")).filter(
-    (term) => notBot(term) && !lexicalTerms.includes(term),
+    (term) =>
+      meaningful(term) &&
+      !targetTerms.includes(term) &&
+      !lexicalTerms.includes(term),
   );
+  const contextQuery = rarest(contextTerms);
 
   const candidates = new Map<string, Candidate>();
-  const searchFts = (terms: string[]) => {
-    const episodes = searchEpisodes(key, terms, {
-      ...days,
-      limit: CANDIDATES,
-    }).map(({ episode, rank }) => ({
-      entry: fromEpisode(episode),
-      score: rank,
-    }));
-    const lore = searchLore(key, terms, { limit: CANDIDATES })
-      .map(({ item, rank }) => ({ entry: fromLore(item), score: rank }))
-      .filter((hit) => inRange(hit.entry, days));
-    for (const hits of [episodes, lore]) {
-      addRanked(candidates, hits);
+  const add = (entry: Entry) => {
+    if (!candidates.has(entry.ref)) {
+      candidates.set(entry.ref, { entry, vectorScore: 0 });
     }
+  };
+  const searchFts = (terms: string[]) => {
+    searchEpisodes(key, terms, { ...days, limit: CANDIDATES }).forEach(
+      ({ episode }) => add(fromEpisode(episode)),
+    );
+    searchLore(key, terms, { limit: CANDIDATES })
+      .map(({ item }) => fromLore(item))
+      .filter((entry) => inRange(entry, days))
+      .forEach(add);
   };
   if (channels.fts && lexicalTerms.length) {
     searchFts(lexicalTerms);
     // разговор вокруг поднимает то, что уже нашлось по самому сообщению
-    if (contextTerms.length) {
-      searchFts([...lexicalTerms, ...contextTerms]);
+    if (contextQuery.length) {
+      searchFts([...lexicalTerms, ...contextQuery]);
     }
   }
 
   const vector = await vectorQuery;
   if (vector) {
-    const hits = searchVectors(key, vector, CANDIDATES).flatMap((hit) => {
-      const entry = liveEntry(key, hit.ref);
-      return entry && inRange(entry, days) ? [{ entry, score: hit.score }] : [];
-    });
-    addRanked(candidates, hits, (candidate, score) => {
-      candidate.vectorScore = Math.max(candidate.vectorScore, score);
-    });
+    const similarity = vectorScores(key, vector);
+    [...similarity]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, CANDIDATES)
+      .forEach(([ref]) => {
+        const entry = liveEntry(key, ref);
+        if (entry && inRange(entry, days)) {
+          add(entry);
+        }
+      });
+    // сходство есть и у тех, кого нашли слова, иначе векторный список получал бы фору
+    for (const candidate of candidates.values()) {
+      candidate.vectorScore = similarity.get(candidate.entry.ref) ?? 0;
+    }
   }
 
-  const targetStems = new Set(indexTerms(`${text} ${parent}`).split(" "));
-  const reasonFor = ({ entry, vectorScore }: Candidate) => {
-    const trigger = entry.triggers.find((t) =>
-      hasPhrase(targetStems, t, names.owner),
-    );
-    if (trigger) {
-      return `слово «${trigger}»`;
+  const targetSet = new Set(targetTerms);
+  const evidenceOf = (entry: Entry): Evidence => {
+    const stems = entryStems(key, entry);
+    const tagged = new Set<string>();
+    let tag: string | undefined;
+    for (const trigger of entry.triggers) {
+      // фраза считается, только если в цели есть все ее значимые слова
+      const parts = queryTerms(trigger).filter(meaningful);
+      if (!parts.length || !parts.every((part) => targetSet.has(part))) {
+        continue;
+      }
+      parts.forEach((part) => tagged.add(part));
+      if (parts.some((part) => !isName(part))) {
+        tag ??= trigger;
+      }
     }
-    const person = entry.people.find((id) => named.includes(id));
-    if (person !== undefined) {
+    const sum = (terms: Iterable<string>, weight = (_: string) => 1) =>
+      [...terms]
+        .filter((term) => stems.has(term))
+        .reduce(
+          (total, term) => total + rarityOf(stats, term) * weight(term),
+          0,
+        );
+    return {
+      topic: sum(topicTerms, (term) =>
+        tagged.has(term) ? RECALL_TUNING.tagWeight : 1,
+      ),
+      names: sum(nameStems),
+      context: sum(contextTerms),
+      tag,
+    };
+  };
+  // Случайных совпадений тем больше, чем больше записей: порог растет на ln их числа.
+  const chance = Math.log(Math.max(1, countEntries(key)));
+  const reasonFor = (candidate: Candidate, evidence: Evidence) => {
+    const over = (min: number) => evidence.topic >= min + chance;
+    const strong = over(RECALL_TUNING.minEvidence);
+    if (strong && evidence.tag) {
+      return `слово «${evidence.tag}»`;
+    }
+    const person = candidate.entry.people.find((id) => named.includes(id));
+    if (person !== undefined && over(RECALL_TUNING.minPersonEvidence)) {
       return `упомянут ${personName(key, person)}`;
     }
-    const stems = entryStems(key, entry);
-    const shared = targetTerms.filter((term) => stems.has(term)).length;
-    if (shared >= RECALL_TUNING.minSharedTerms) {
+    if (strong) {
       return "похожие слова в разговоре";
     }
     if (
       explicit &&
-      (shared > 0 || vectorScore >= RECALL_TUNING.minVectorScore)
+      (over(RECALL_TUNING.minRecallEvidence) ||
+        candidate.vectorScore >= RECALL_TUNING.minVectorScore)
     ) {
       return "просьба вспомнить";
     }
@@ -459,19 +542,27 @@ export async function recallMemory(
         allowed(c.entry, input),
     )
     .flatMap((candidate) => {
-      const reason = reasonFor(candidate);
+      const evidence = evidenceOf(candidate.entry);
+      const reason = reasonFor(candidate, evidence);
       if (!reason) {
         return [];
       }
+      const { entry } = candidate;
       const ageDays = Math.max(
         0,
-        (todayTime - Date.parse(candidate.entry.date)) / DAY_MS,
+        (todayTime - Date.parse(entry.date)) / DAY_MS,
       );
+      // порядок решает совпадение, важность и свежесть только поправляют
       const score =
-        candidate.rrf *
-        (0.6 + 0.1 * candidate.entry.importance) *
-        (0.5 + 0.5 * Math.exp(-ageDays / 180));
-      return [{ entry: candidate.entry, reason, score }];
+        (evidence.topic +
+          evidence.names +
+          RECALL_TUNING.contextWeight * evidence.context +
+          RECALL_TUNING.vectorWeight * candidate.vectorScore) *
+        (1 + RECALL_TUNING.importanceStep * (entry.importance - 3)) *
+        (1 +
+          RECALL_TUNING.recencyBoost *
+            Math.exp(-ageDays / RECALL_TUNING.recencyDays));
+      return [{ entry, reason, score }];
     })
     .sort((a, b) => b.score - a.score);
 
@@ -487,7 +578,7 @@ export async function recallMemory(
         ? episodeQuotes(
             key,
             best,
-            [...lexicalTerms, ...contextTerms],
+            [...lexicalTerms, ...contextQuery],
             input.transcriptIds,
           )
         : [],
@@ -505,8 +596,8 @@ export async function recallMemory(
     digest: getDigest(key),
     cards: cardsFor(key, input, named, hidden),
     items,
-    today: lexicalTerms.length
-      ? searchArchive(key, lexicalTerms, {
+    today: todayTerms.length
+      ? searchArchive(key, todayTerms, {
           afterId: sleptUntil,
           exclude: input.transcriptIds,
           limit: RECALL_TUNING.todayLimit,

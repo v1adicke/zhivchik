@@ -183,17 +183,17 @@ export function hasVectors(chatId: number | string): boolean {
   return loadVectors(String(chatId)).refs.length > 0;
 }
 
-export function searchVectors(
+/** Косинус запроса с каждым вектором чата. */
+export function vectorScores(
   chatId: number | string,
   query: Float32Array,
-  limit: number,
-): { ref: string; score: number }[] {
+): Map<string, number> {
   const { refs, vectors } = loadVectors(String(chatId));
+  const scores = new Map<string, number>();
   const queryLength = Math.hypot(...query);
   if (queryLength === 0) {
-    return [];
+    return scores;
   }
-  const hits: { ref: string; score: number }[] = [];
   vectors.forEach((vector, index) => {
     if (vector.length !== query.length) {
       return;
@@ -205,13 +205,21 @@ export function searchVectors(
       length += vector[i]! * vector[i]!;
     }
     if (length > 0) {
-      hits.push({
-        ref: refs[index]!,
-        score: dot / (Math.sqrt(length) * queryLength),
-      });
+      scores.set(refs[index]!, dot / (Math.sqrt(length) * queryLength));
     }
   });
-  return hits.sort((a, b) => b.score - a.score).slice(0, limit);
+  return scores;
+}
+
+export function searchVectors(
+  chatId: number | string,
+  query: Float32Array,
+  limit: number,
+): { ref: string; score: number }[] {
+  return [...vectorScores(chatId, query)]
+    .map(([ref, score]) => ({ ref, score }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit);
 }
 
 export async function embedMissing(
