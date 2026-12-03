@@ -667,6 +667,16 @@ export function countDerived(chatId: number | string): {
   };
 }
 
+/** Действующий лор чата. */
+export function openLore(chatId: number | string): LoreItem[] {
+  const rows = getMemoryDb()
+    .query(
+      "SELECT * FROM lore WHERE chat_id = ? AND closed_by IS NULL ORDER BY id",
+    )
+    .all(chatKey(chatId)) as LoreRow[];
+  return rows.map(loreFromRow);
+}
+
 /** Сколько записей может совпасть с сообщением; забытые эпизоды тоже, зато счет идет по индексу. */
 export function countEntries(chatId: number | string): number {
   const row = getMemoryDb()

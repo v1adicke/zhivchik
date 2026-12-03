@@ -319,6 +319,14 @@ export function searchTerms(text: string): string[] {
   return [...new Set(terms)];
 }
 
+/** То же от двух букв: так считаются теги вроде «ИИ». */
+export function tagTerms(text: string): string[] {
+  const terms = words(text, 2)
+    .filter((word) => !STOP_WORDS.has(word))
+    .map(stem);
+  return [...new Set(terms)];
+}
+
 export function tokenize(text: string): string[] {
   return searchTerms(text);
 }
