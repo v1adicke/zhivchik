@@ -5,8 +5,11 @@ import { personAliases } from "./people";
 const WORD = /[\p{L}\p{N}_]+/gu;
 const MIN_STORED_LETTERS = 4;
 const CONSONANTS = "бвгджзйклмнпрстфхцчшщ";
-const FLEETING = new RegExp(`^(.+[${CONSONANTS}])[оеё]([${CONSONANTS}])$`, "u");
-const OBLIQUE_ENDINGS = ["а", "у", "ом", "е"];
+export const FLEETING = new RegExp(
+  `^(.+[${CONSONANTS}])[оеё]([${CONSONANTS}])$`,
+  "u",
+);
+export const OBLIQUE_ENDINGS = ["а", "у", "ом", "е"];
 
 /** Имена бота: что выбрал владелец и что записали сон или импорт. */
 export type BotNames = {

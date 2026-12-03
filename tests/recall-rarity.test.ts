@@ -12,6 +12,7 @@ import {
   openMemoryDb,
   recallMemory,
   rememberMessage,
+  undoLastSleep,
   writeSleep,
   type EmbedFn,
   type RecallInput,
@@ -180,6 +181,75 @@ test("a word that only looks like a name stays a topic word", async () => {
     [soup, "упомянут Боря"],
   ]);
   expect(named.cards.map((card) => card.name)).toEqual(["Боря"]);
+});
+
+test("a nickname is not named by a common word in another case", async () => {
+  rememberMessage(1, msg({ id: 1, fromId: 8, from: "Боря" }));
+  rememberMessage(1, msg({ id: 2, fromId: 9, from: "Вера" }));
+  writeSleep(
+    1,
+    {
+      ...writeWithEpisodes([]),
+      cardLines: {
+        add: [8, 9].map((personId) => ({
+          personId,
+          text: "держит кота",
+          source: personId,
+          kind: "fact" as const,
+          since: "2026-11-01",
+          sensitive: false,
+          messageIds: [],
+        })),
+        close: [],
+      },
+      aliases: [
+        { personId: 8, alias: "Май" },
+        { personId: 9, alias: "Змей" },
+      ],
+    },
+    meta(),
+  );
+  const cards = async (text: string) =>
+    (await recall(text)).cards.map((card) => card.name);
+  expect(await cards("что было в мае у реки")).toEqual([]);
+  expect(await cards("опять змея в саду")).toEqual([]);
+  expect(await cards("Май, привет")).toEqual(["Боря"]);
+  expect(await cards("Змей, привет")).toEqual(["Вера"]);
+});
+
+test("names are read again after an undone sleep", async () => {
+  rememberMessage(1, msg({ id: 1, fromId: 8, from: "Боря" }));
+  const named = async (text: string) =>
+    (await recall(text)).cards.map((card) => card.name);
+  const card = {
+    personId: 8,
+    text: "держит кота",
+    source: 8,
+    kind: "fact" as const,
+    since: "2026-11-01",
+    sensitive: false,
+    messageIds: [],
+  };
+  writeSleep(
+    1,
+    { ...writeWithEpisodes([]), cardLines: { add: [card], close: [] } },
+    meta(),
+  );
+  writeSleep(
+    1,
+    { ...writeWithEpisodes([]), aliases: [{ personId: 8, alias: "Борщ" }] },
+    meta(),
+  );
+  expect(await named("Борщ, привет")).toEqual(["Боря"]);
+  // новое прозвище займет тот же id, а число имен не изменится
+  undoLastSleep(1);
+  writeSleep(
+    1,
+    { ...writeWithEpisodes([]), aliases: [{ personId: 8, alias: "Кекс" }] },
+    meta(),
+  );
+  expect(await named("Борщ, привет")).toEqual([]);
+  expect(await named("Кекс, привет")).toEqual(["Боря"]);
 });
 
 test("lore about a nickname goes into the named person's card", async () => {
@@ -397,6 +467,40 @@ test("a stem with an underscore is as common as its parts", async () => {
   expect(await refs("опять kot_ivan")).toEqual([]);
 });
 
+test("laughter never counts, even in two letters", async () => {
+  const [laugh] = episodes({ tags: ["ах"], text: "ха ха хи ор" });
+  await embedItems(1, [`episode:${laugh}`], sameVector);
+  const ask = async (text: string) =>
+    (
+      await recallMemory(
+        { chatId: 1, text, recent: [], transcriptIds: new Set(), now },
+        { embed: sameVector },
+      )
+    ).items;
+  expect(await ask("ха, хи, ор, ах")).toEqual([]);
+  expect(await ask("помнишь, ха?")).toEqual([]);
+});
+
+test("short words count toward the query size", async () => {
+  rememberMessage(1, msg({ id: 1, text: "где шаверма" }));
+  const [ai, shawarma] = episodes(
+    { tags: ["ИИ"], text: "обсуждали нейросети" },
+    {
+      tags: ["шаверма"],
+      text: "ели у вокзала",
+      firstMessageId: 11,
+      lastMessageId: 20,
+    },
+  );
+  expect(new Set(await refs("ИИ и шаверма"))).toEqual(
+    new Set([`episode:${ai}`, `episode:${shawarma}`]),
+  );
+  // в поиск идет одно самое редкое слово, и это «ИИ»
+  await withTuning({ maxQueryTerms: 1 }, async () => {
+    expect(await refs("ИИ и шаверма")).toEqual([`episode:${ai}`]);
+  });
+});
+
 test("a two-letter tag counts", async () => {
   const [ai] = episodes({ tags: ["ИИ"], text: "обсуждали нейросети" });
   const block = await recall("что там с ИИ?");
@@ -425,6 +529,10 @@ test("meaning alone needs an explicit recall with a topic word", async () => {
 
   expect(await ask("Аня, помнишь?")).toEqual([]);
   expect(await ask("помнишь?", ["Аня вчера опять про кино"])).toEqual([]);
+  // от слов просьбы не остается обломков вроде «ть» или «шь»
+  expect(await ask("Аня, вспомнишь?")).toEqual([]);
+  expect(await ask("не могу вспомнить")).toEqual([]);
+  expect(await ask("напомните")).toEqual([]);
   expect(await ask("помнишь каток?")).toEqual(opened);
   // последние реплики в смысл не идут
   expect(queries.join(" ")).not.toContain("вчера");

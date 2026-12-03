@@ -10,6 +10,8 @@ import {
   tagTerms,
 } from "../text-search";
 import {
+  FLEETING,
+  OBLIQUE_ENDINGS,
   botNames,
   withoutBot,
   withoutOwnerNames,
@@ -19,7 +21,12 @@ import { getResetMessageId, searchArchive } from "./archive";
 import { findDateRange, localDay } from "./dates";
 import { getMemoryDb } from "./db";
 import { pendingNotes } from "./notes";
-import { chatAliases, personAliases, personName } from "./people";
+import {
+  aliasesVersion,
+  chatAliases,
+  personAliases,
+  personName,
+} from "./people";
 import { renderMemoryBlock } from "./prompts";
 import { archiveStats, type ArchiveStats } from "./rarity";
 import {
@@ -94,7 +101,9 @@ const DAY_MS = 86_400_000;
 // «напомни завтра» и «напомни через час» просят напоминание, а не память
 const EXPLICIT_RECALL =
   /(?<!на)помни(?:шь|те)|в тот раз|было же|вспомни|напомни(?!\p{L}*,?\s+(?:(?:мне|нам)\s+)?(?:завтра|послезавтра|сегодня|через|утром|днем|вечером|ночью|в\s*\d|в\s+(?:понедельник|вторник|среду|четверг|пятницу|субботу|воскресенье)))/u;
-const EXPLICIT_RECALL_ALL = new RegExp(EXPLICIT_RECALL.source, "gu");
+// слова просьбы режутся целиком, иначе от «вспомнить» остается «ть»
+const RECALL_WORDS =
+  /(?<![\p{L}\p{N}_])(?:в тот раз|было же|(?:на|вс)?помни\p{L}*)/gu;
 const WORD = /[\p{L}\p{N}_]+/gu;
 
 /** Слова, которыми полон любой чат: по ним память не ищется. */
@@ -112,27 +121,63 @@ const CHAT_WORDS = new Set(
     спать сплю спит поспать спокойной доброе блин круто жесть
     lol okay`),
 );
-const LAUGHTER = /^(?:[ах]+|[хе]+|[хи]+|ы+|лол|кек|ор|ржу)$/;
+// смех без «х» не бывает: «ИИ» не смех
+const LAUGHTER =
+  /^(?:(?=[ах]*х)[ах]+|(?=[хе]*х)[хе]+|(?=[хи]*х)[хи]+|ы+|лол|кек|ор|ржу)$/;
 
-// у «ИИ» стемм «и», а это не смех
-const topical = (term: string) =>
-  !CHAT_WORDS.has(term) && (term.length < 3 || !LAUGHTER.test(term));
+/** Смех узнается по самому слову, до стемминга. */
+function withoutLaughter(text: string): string {
+  return normalizeText(text).replace(WORD, (word) =>
+    LAUGHTER.test(word) ? " " : word,
+  );
+}
 
 /** Стеммы запроса без слов, которые ничего не говорят о теме. */
 function queryTerms(text: string): string[] {
-  return searchTerms(text).filter(topical);
+  return searchTerms(withoutLaughter(text)).filter(
+    (term) => !CHAT_WORDS.has(term),
+  );
 }
 
-/** Формы слова имени: беглая гласная, как у имен бота, и «Сергея» к «Сергей». */
-function nameForms(word: string): Set<string> {
-  const forms = wordStems(word);
+/** То же от двух букв, для тегов вроде «ИИ». */
+function tagParts(text: string): string[] {
+  return tagTerms(withoutLaughter(text)).filter(
+    (term) => !CHAT_WORDS.has(term),
+  );
+}
+
+/**
+ * Как узнать слово имени в тексте. Имя из профиля узнается по стемму, с беглой
+ * гласной, как имена бота, и с «Сергея» к «Сергей». Прозвище только в своих
+ * формах: у «Мая» и «Змея» стемм общий с «мае» и «змея», а это другие слова.
+ */
+function nameForms(word: string, telegram: boolean): Set<string> {
   const norm = normalizeText(word);
-  if (norm.endsWith("й")) {
-    for (const ending of ["я", "ю", "ем", "е"]) {
-      forms.add(stem(`${norm.slice(0, -1)}${ending}`));
+  if (telegram) {
+    const stems = wordStems(norm);
+    if (norm.endsWith("й")) {
+      for (const ending of ["я", "ю", "ем", "е"]) {
+        stems.add(stem(`${norm.slice(0, -1)}${ending}`));
+      }
+    }
+    return new Set([...stems].map((form) => `s:${form}`));
+  }
+  const forms = new Set([norm]);
+  const bases = /[бвгджзклмнпрстфхцчшщ]$/u.test(norm) ? [norm] : [];
+  const fleeting = FLEETING.exec(norm);
+  if (fleeting) {
+    const [, head, last] = fleeting as unknown as [string, string, string];
+    bases.push(`${head}${last}`, `${head}ь${last}`);
+  }
+  for (const base of bases) {
+    OBLIQUE_ENDINGS.forEach((ending) => forms.add(`${base}${ending}`));
+  }
+  if (/[ая]$/u.test(norm)) {
+    for (const ending of ["и", "ы", "е", "у", "ю", "ой", "ей"]) {
+      forms.add(`${norm.slice(0, -1)}${ending}`);
     }
   }
-  return forms;
+  return new Set([...forms].map((form) => `w:${form}`));
 }
 
 type AliasForms = { personId: number; words: Set<string>[] }[];
@@ -145,21 +190,20 @@ const aliasCache = new Map<
 /** Формы всех имен чата живут, пока имена не менялись. */
 function aliasForms(chatId: string): AliasForms {
   const db = getMemoryDb();
-  const { n, last } = db
-    .query(
-      "SELECT COUNT(*) AS n, MAX(id) AS last FROM aliases WHERE chat_id = ?",
-    )
-    .get(chatId) as { n: number; last: number | null };
-  const version = `${n}:${last}`;
+  // чужие записи видны по data_version, свои по счетчику правок имен
+  const { data_version: written } = db.query("PRAGMA data_version").get() as {
+    data_version: number;
+  };
+  const version = `${written}:${aliasesVersion.value}`;
   const cached = aliasCache.get(chatId);
   if (cached?.db === db && cached.version === version) {
     return cached.forms;
   }
-  const forms = chatAliases(chatId).map(({ personId, alias }) => ({
+  const forms = chatAliases(chatId).map(({ personId, alias, telegram }) => ({
     personId,
     words: (normalizeText(alias).match(WORD) ?? [])
       .filter((word) => word.length >= 2)
-      .map(nameForms),
+      .map((word) => nameForms(word, telegram)),
   }));
   aliasCache.set(chatId, { db, version, forms });
   return forms;
@@ -179,8 +223,9 @@ function namedPeople(
     if (word.length < 2) {
       continue;
     }
-    for (const form of wordStems(word)) {
-      byForm.set(form, [...(byForm.get(form) ?? []), stem(word)]);
+    const keys = [...wordStems(word)].map((form) => `s:${form}`);
+    for (const key of [...keys, `w:${word}`]) {
+      byForm.set(key, [...(byForm.get(key) ?? []), stem(word)]);
     }
   }
   const ids = new Set<number>();
@@ -531,24 +576,29 @@ export async function recallMemory(
       ? { fromDay, toDay }
       : undefined;
   // «помнишь» говорит, как спрашивают, а не о чем
-  const targetText = normalizeText(
+  const uncut = normalizeText(
     [dates ? normalized.replace(dates.phrase, " ") : normalized, parent].join(
       " ",
     ),
-  ).replace(EXPLICIT_RECALL_ALL, " ");
+  );
+  const targetText = uncut.replace(RECALL_WORDS, " ");
   // частые слова архива ничего не говорят о теме, как и общие слова чатов
   const stats = currentStats();
   const meaningful = (term: string) =>
     notBot(term) && shareOf(stats, term) * RECALL_TUNING.commonEvery <= 1;
   const targetTerms = queryTerms(targetText).filter(meaningful);
   const topicTerms = targetTerms.filter((term) => !nameStems.has(term));
-  // слова в две буквы считаются только целым тегом
-  const shortTerms = tagTerms(targetText).filter(
+  // слова в две буквы считаются только целым тегом и только настоящие слова сообщения
+  const pairs = new Set(
+    (uncut.match(WORD) ?? []).filter((word) => word.length === 2),
+  );
+  const shortTerms = tagParts(
+    (targetText.match(WORD) ?? [])
+      .filter((word) => word.length === 2 && pairs.has(word))
+      .join(" "),
+  ).filter(
     (term) =>
-      topical(term) &&
-      meaningful(term) &&
-      !nameStems.has(term) &&
-      !targetTerms.includes(term),
+      meaningful(term) && !nameStems.has(term) && !targetTerms.includes(term),
   );
   const aliases = named.flatMap((id) => personAliases(key, id)).join(" ");
   const aliasStems = new Set(indexTerms(aliases).split(" ").filter(notBot));
@@ -558,13 +608,10 @@ export async function recallMemory(
     [...terms]
       .sort((a, b) => rarityOf(stats, b) - rarityOf(stats, a))
       .slice(0, RECALL_TUNING.maxQueryTerms);
-  const todayTerms = rarest(targetTerms);
+  const queryWords = rarest([...targetTerms, ...shortTerms]);
+  const todayTerms = queryWords.filter((term) => targetTerms.includes(term));
   const lexicalTerms = [
-    ...new Set([
-      ...todayTerms,
-      ...shortTerms,
-      ...searchTerms(aliases).filter(notBot),
-    ]),
+    ...new Set([...queryWords, ...searchTerms(aliases).filter(notBot)]),
   ];
   const contextTerms = queryTerms(recent.join(" ")).filter(
     (term) =>
@@ -625,9 +672,7 @@ export async function recallMemory(
     let tag: string | undefined;
     for (const trigger of entry.triggers) {
       // фраза считается, только если в цели есть все ее значимые слова
-      const parts = tagTerms(trigger).filter(
-        (part) => topical(part) && meaningful(part),
-      );
+      const parts = tagParts(trigger).filter(meaningful);
       if (!parts.length || !parts.every((part) => targetSet.has(part))) {
         continue;
       }
@@ -674,7 +719,7 @@ export async function recallMemory(
     if (
       explicit &&
       (over(RECALL_TUNING.minRecallEvidence) ||
-        (topicTerms.length + shortTerms.length > 0 &&
+        (topicTerms.length > 0 &&
           candidate.vectorScore >= RECALL_TUNING.minVectorScore))
     ) {
       return "просьба вспомнить";

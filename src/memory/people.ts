@@ -10,6 +10,13 @@ const TRIGRAM_MIN_ALIAS_LETTERS = 4;
 type AliasKind = "name" | "part" | "username" | "nick";
 type AliasRow = { person_id: number; norm: string };
 
+/** Растет при каждой правке имен в этом процессе: по нему живет кэш форм имен. */
+export const aliasesVersion = { value: 0 };
+
+export function aliasesChanged(): void {
+  aliasesVersion.value++;
+}
+
 export function addAlias(
   chatId: string,
   personId: number,
@@ -20,7 +27,7 @@ export function addAlias(
   if (!norm) {
     return;
   }
-  getMemoryDb().run(
+  const { changes } = getMemoryDb().run(
     `INSERT OR IGNORE INTO aliases
        (chat_id, person_id, alias, norm, kind, origin, created_by)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -34,6 +41,9 @@ export function addAlias(
       opts.createdBy ?? null,
     ],
   );
+  if (changes) {
+    aliasesChanged();
+  }
 }
 
 /** Имя и @username автора становятся прозвищами, чтобы по ним находить человека. */
@@ -156,14 +166,25 @@ export function personName(chatId: number | string, personId: number): string {
   return row?.alias ?? String(personId);
 }
 
-/** Все имена и прозвища чата. */
+/** Все имена и прозвища чата; telegram значит, что имя пришло из профиля. */
 export function chatAliases(
   chatId: number | string,
-): { personId: number; alias: string }[] {
+): { personId: number; alias: string; telegram: boolean }[] {
   const rows = getMemoryDb()
-    .query("SELECT person_id, alias FROM aliases WHERE chat_id = ?")
-    .all(String(chatId)) as { person_id: number; alias: string }[];
-  return rows.map((row) => ({ personId: row.person_id, alias: row.alias }));
+    .query(
+      "SELECT person_id, alias, kind, origin FROM aliases WHERE chat_id = ?",
+    )
+    .all(String(chatId)) as {
+    person_id: number;
+    alias: string;
+    kind: string;
+    origin: string;
+  }[];
+  return rows.map((row) => ({
+    personId: row.person_id,
+    alias: row.alias,
+    telegram: row.origin === "telegram" && row.kind !== "username",
+  }));
 }
 
 /** Все известные имена и прозвища человека, чтобы искать его по любому из них. */
