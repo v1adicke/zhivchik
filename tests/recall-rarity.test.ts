@@ -1,4 +1,8 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { getConfig, setConfig } from "../src/config";
 import {
   RECALL_TUNING,
@@ -12,6 +16,7 @@ import {
   type EmbedFn,
   type RecallInput,
 } from "../src/memory";
+import { indexTerms } from "../src/text-search";
 import { testConfig } from "./helpers";
 import { meta, msg, writeWithEpisodes } from "./memory-helpers";
 
@@ -73,6 +78,28 @@ function seedMemeChat(): void {
 const episodes = (...items: Parameters<typeof writeWithEpisodes>[0]) =>
   writeSleep(1, writeWithEpisodes(items), meta()).episodeIds;
 
+/** Меняет константы на время теста. */
+async function withTuning(
+  patch: Partial<typeof RECALL_TUNING>,
+  run: () => Promise<void>,
+): Promise<void> {
+  const saved = { ...RECALL_TUNING };
+  Object.assign(RECALL_TUNING, patch);
+  try {
+    await run();
+  } finally {
+    Object.assign(RECALL_TUNING, saved);
+  }
+}
+
+/** У всех текстов один смысл: косинус всегда 1. */
+const sameVector: EmbedFn = async (texts) =>
+  texts.map(() => {
+    const vector = new Float32Array(1024);
+    vector[0] = 1;
+    return vector;
+  });
+
 test("a common word does not open its tag, a rare one does", async () => {
   seedMemeChat();
   const [meme, shawarma] = episodes(
@@ -111,9 +138,107 @@ test("a named person needs a topic word to open their episode", async () => {
 
 test("a name in another case is not a topic word", async () => {
   rememberMessage(1, msg({ id: 1, fromId: 7, from: "Сергей" }));
-  episodes({ text: "позвали Сергея на дачу" });
-  // Сергей не участник эпизода, а одного «позвали» мало
+  rememberMessage(1, msg({ id: 2, fromId: 8, from: "Санек" }));
+  episodes({ text: "позвали Сергея и Санька на дачу" });
+  // никто из них не участник эпизода, а одного «позвали» мало
   expect(await refs("Сергея позвали?")).toEqual([]);
+  expect(await refs("Санька позвали?")).toEqual([]);
+});
+
+test("a word that only looks like a name stays a topic word", async () => {
+  rememberMessage(1, msg({ id: 1, fromId: 8, from: "Боря" }));
+  const { episodeIds } = writeSleep(
+    1,
+    {
+      ...writeWithEpisodes([{ text: "Боря варил борщ", participants: [8] }]),
+      cardLines: {
+        add: [
+          {
+            personId: 8,
+            text: "любит готовить",
+            source: 8,
+            kind: "fact",
+            since: "2026-11-01",
+            sensitive: false,
+            messageIds: [],
+          },
+        ],
+        close: [],
+      },
+    },
+    meta(),
+  );
+  const soup = `episode:${episodeIds[0]}`;
+  // «борщ» похож на «Борю» по буквам, но Борю не называли
+  const asked = await recall("помнишь борщ?");
+  expect(asked.items.map((item) => [item.ref, item.reason])).toEqual([
+    [soup, "просьба вспомнить"],
+  ]);
+  expect(asked.cards).toEqual([]);
+  const named = await recall("Боря, помнишь борщ?");
+  expect(named.items.map((item) => [item.ref, item.reason])).toEqual([
+    [soup, "упомянут Боря"],
+  ]);
+  expect(named.cards.map((card) => card.name)).toEqual(["Боря"]);
+});
+
+test("lore about a nickname goes into the named person's card", async () => {
+  rememberMessage(1, msg({ id: 1, fromId: 8, from: "Боря" }));
+  const lore = (text: string, sensitive: boolean) => ({
+    text,
+    source: 7,
+    subject: sensitive ? 8 : ("chat" as const),
+    kind: "joke" as const,
+    triggers: ["Борщ"],
+    since: "2026-11-01",
+    sensitive,
+    messageIds: [],
+  });
+  writeSleep(
+    1,
+    {
+      ...writeWithEpisodes([]),
+      cardLines: {
+        add: Array.from({ length: 12 }, (_, i) => ({
+          personId: 8,
+          text: `строка ${i + 1}`,
+          source: 8,
+          kind: "fact" as const,
+          since: "2026-11-01",
+          sensitive: false,
+          messageIds: [],
+        })),
+        close: [],
+      },
+      lore: {
+        add: [
+          lore("Борщом его прозвали после похода", false),
+          lore("прозвище ему не нравится", true),
+        ],
+        close: [],
+      },
+      aliases: [{ personId: 8, alias: "Борщ" }],
+    },
+    meta(),
+  );
+  const card = async (speakerId: number) => {
+    const block = await recall("Борщ, привет", { speakerId });
+    expect(block.items).toEqual([]);
+    return block.cards.find((c) => c.name === "Боря")!.lines;
+  };
+  const other = await card(7);
+  expect(other).toHaveLength(12);
+  expect(other[0]).toBe("строка 2");
+  expect(other.at(-1)).toBe("Борщом его прозвали после похода");
+  const own = await card(8);
+  expect(own).toHaveLength(12);
+  expect(own.slice(-2)).toEqual([
+    "Борщом его прозвали после похода",
+    "прозвище ему не нравится",
+  ]);
+  // без имени лор в карточку не идет
+  const plain = await recall("привет", { speakerId: 8 });
+  expect(plain.cards[0]!.lines.at(-1)).toBe("строка 12");
 });
 
 test("an explicit recall lowers the bar", async () => {
@@ -195,6 +320,157 @@ test("a word becomes common once the archive grows", async () => {
   expect(await refs("скинь мем")).toEqual([`episode:${meme}`]);
   seedArchive(200, (id) => `опять мем ${id}`, 11);
   expect(await refs("скинь мем")).toEqual([]);
+});
+
+test("counts refresh after 200 new messages or an hour", async () => {
+  seedArchive(1000, (id) => `обычная болтовня номер ${id}`);
+  const [meme] = episodes({ tags: ["мем"], text: "смеялись над картинкой" });
+  const opened = [`episode:${meme}`];
+  // доля роста тут не срабатывает, остаются число сообщений и время
+  await withTuning({ staleShare: 1 }, async () => {
+    expect(await refs("скинь мем")).toEqual(opened);
+    seedArchive(199, (id) => `опять мем ${id}`, 1001);
+    expect(await refs("скинь мем")).toEqual(opened);
+    seedArchive(2, (id) => `опять мем ${id}`, 1200);
+    expect(await refs("скинь мем")).toEqual([]);
+  });
+});
+
+test("counts refresh after an hour", async () => {
+  seedArchive(1000, (id) => `обычная болтовня номер ${id}`);
+  const [meme] = episodes({ tags: ["мем"], text: "смеялись над картинкой" });
+  await withTuning({ staleShare: 1, staleMessages: 1e9 }, async () => {
+    expect(await refs("скинь мем")).toEqual([`episode:${meme}`]);
+    seedArchive(100, (id) => `опять мем ${id}`, 1001);
+    expect(await refs("скинь мем")).toEqual([`episode:${meme}`]);
+    const later = Date.now() + 61 * 60_000;
+    const clock = spyOn(Date, "now").mockReturnValue(later);
+    try {
+      expect(await refs("скинь мем")).toEqual([]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+});
+
+test("counts refresh when another process writes the archive", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "zhivchik-rarity-"));
+  const path = join(dir, "memory.db");
+  try {
+    openMemoryDb(path);
+    seedArchive(1000, (id) => `обычная болтовня номер ${id}`);
+    const [meme] = episodes({ tags: ["мем"], text: "смеялись над картинкой" });
+    const opened = [`episode:${meme}`];
+    const never = { staleShare: 1, staleMessages: 1e9, staleMinutes: 1e9 };
+    await withTuning(never, async () => {
+      expect(await refs("скинь мем")).toEqual(opened);
+      // свои записи без прироста счетчики не трогают
+      seedArchive(100, (id) => `опять мем ${id}`, 1001);
+      expect(await refs("скинь мем")).toEqual(opened);
+      const other = new Database(path);
+      try {
+        const insert = other.query(
+          `INSERT INTO messages (chat_id, id, from_id, from_name, is_bot,
+             is_from_me, kind, text, date, norm)
+           VALUES ('1', ?1, 9, 'Вера', 0, 0, 'text', ?2, 1, ?3)`,
+        );
+        for (let id = 1101; id <= 1200; id++) {
+          const text = `опять мем ${id}`;
+          insert.run(id, text, indexTerms(`${text} Вера`));
+        }
+      } finally {
+        other.close();
+      }
+      expect(await refs("скинь мем")).toEqual([]);
+    });
+  } finally {
+    closeMemoryDb();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a stem with an underscore is as common as its parts", async () => {
+  seedArchive(1000, (id) =>
+    id % 10 === 0 ? `пишет kot ivan ${id}` : `обычная болтовня номер ${id}`,
+  );
+  episodes({ tags: ["kot_ivan"], text: "переслали из канала" });
+  expect(await refs("опять kot_ivan")).toEqual([]);
+});
+
+test("a two-letter tag counts", async () => {
+  const [ai] = episodes({ tags: ["ИИ"], text: "обсуждали нейросети" });
+  const block = await recall("что там с ИИ?");
+  expect(block.items.map((item) => [item.ref, item.reason])).toEqual([
+    [`episode:${ai}`, "слово «ИИ»"],
+  ]);
+});
+
+test("meaning alone needs an explicit recall with a topic word", async () => {
+  rememberMessage(1, msg({ id: 1, fromId: 7, from: "Аня" }));
+  const [cinema] = episodes({ text: "Аня ходила в кино", participants: [7] });
+  await embedItems(1, [`episode:${cinema}`], sameVector);
+  const queries: string[] = [];
+  const embed: EmbedFn = async (texts) => {
+    queries.push(...texts);
+    return sameVector(texts);
+  };
+  const ask = async (text: string, recent: string[] = []) =>
+    (
+      await recallMemory(
+        { chatId: 1, text, recent, transcriptIds: new Set(), now },
+        { embed },
+      )
+    ).items.map((item) => item.ref);
+  const opened = [`episode:${cinema}`];
+
+  expect(await ask("Аня, помнишь?")).toEqual([]);
+  expect(await ask("помнишь?", ["Аня вчера опять про кино"])).toEqual([]);
+  expect(await ask("помнишь каток?")).toEqual(opened);
+  // последние реплики в смысл не идут
+  expect(queries.join(" ")).not.toContain("вчера");
+  // «когда мы» и напоминание на завтра не просьба вспомнить
+  expect(await ask("когда мы пойдем на каток?")).toEqual([]);
+  expect(await ask("напомни завтра про каток")).toEqual([]);
+  expect(await ask("напомни, что было на катке")).toEqual(opened);
+});
+
+test("vector candidates are counted after the date filter", async () => {
+  const may = { date: "2026-05-10", text: "сидели на балконе" };
+  const ids = episodes(
+    ...Array.from({ length: 25 }, (_, i) => ({
+      date: "2026-08-10",
+      text: `сидели летом ${i}`,
+      firstMessageId: i * 10 + 101,
+      lastMessageId: i * 10 + 110,
+    })),
+    may,
+  );
+  // летние ближе к запросу, майский дальше, но тоже похож
+  const embed: EmbedFn = async (texts) =>
+    texts.map((text) => {
+      const vector = new Float32Array(1024);
+      vector[0] = 1;
+      vector[1] = text.includes("балконе") ? 1 : 0;
+      return vector;
+    });
+  await embedItems(
+    1,
+    ids.map((id) => `episode:${id}`),
+    embed,
+  );
+  const block = await recallMemory(
+    {
+      chatId: 1,
+      text: "помнишь посиделки в мае?",
+      recent: [],
+      transcriptIds: new Set(),
+      now,
+    },
+    { embed },
+  );
+  expect(block.items.map((item) => item.ref)).toEqual([
+    `episode:${ids.at(-1)}`,
+  ]);
 });
 
 test("today's search skips common words", async () => {

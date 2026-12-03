@@ -19,7 +19,7 @@ export type BotNames = {
 };
 
 /** Стемм слова и его косвенных форм с беглой гласной: шнурок и шнурка, санек и санька. */
-function wordStems(word: string): Set<string> {
+export function wordStems(word: string): Set<string> {
   const norm = normalizeText(word);
   const stems = new Set([stem(norm)]);
   const match = FLEETING.exec(norm);

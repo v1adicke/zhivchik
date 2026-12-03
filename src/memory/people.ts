@@ -156,6 +156,16 @@ export function personName(chatId: number | string, personId: number): string {
   return row?.alias ?? String(personId);
 }
 
+/** Все имена и прозвища чата. */
+export function chatAliases(
+  chatId: number | string,
+): { personId: number; alias: string }[] {
+  const rows = getMemoryDb()
+    .query("SELECT person_id, alias FROM aliases WHERE chat_id = ?")
+    .all(String(chatId)) as { person_id: number; alias: string }[];
+  return rows.map((row) => ({ personId: row.person_id, alias: row.alias }));
+}
+
 /** Все известные имена и прозвища человека, чтобы искать его по любому из них. */
 export function personAliases(
   chatId: number | string,
