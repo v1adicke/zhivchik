@@ -50,4 +50,4 @@ description: весёлый участник чата
 #   image: { model: microsoft/mai-image-2.7-flash }
 #   картинки своим ключом OpenAI, при ошибке бот рисует через OpenRouter:
 #   image: { provider: openai_images, model: gpt-image-2.6-flare, quality: medium }
-#   tts: { model: google/gemini-3.1-flash-tts-preview, voice: Achird }
+#   tts: { model: google/gemini-3.8-flash-tts, voice: Achird }

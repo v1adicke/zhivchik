@@ -72,7 +72,7 @@ export function defaultConfig(): BotConfig {
       },
       embedding: { provider: "openrouter", model: "qwen/qwen3-embedding-8b" },
       image: { model: DEFAULT_IMAGE_MODEL },
-      tts: { model: "google/gemini-3.1-flash-tts-preview", voice: "Achird" },
+      tts: { model: "google/gemini-3.8-flash-tts", voice: "Achird" },
     },
     persona: "",
     decisionSteps: "",

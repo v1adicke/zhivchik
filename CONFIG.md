@@ -141,16 +141,16 @@ service_models:
 
 Незаданные берутся по умолчанию:
 
-| Поле             | Что делает                                           | По умолчанию                                    |
-| ---------------- | ---------------------------------------------------- | ----------------------------------------------- |
-| `classifier`     | решает, стоит ли влезть в разговор незваным стикером | `openai/gpt-oss-120b`, `reasoning: low`         |
-| `sticker_picker` | отбирает стикеры-кандидаты из большой библиотеки     | `openai/gpt-oss-120b`, `reasoning: low`         |
-| `vision`         | описывает картинки для моделей без `vision`          | `google/gemini-3.1-flash-lite`                  |
-| `media_vision`   | описывает вложения для памяти                        | `google/gemini-3.1-flash-lite`                  |
-| `image`          | рисует картинки, поля `provider`, `model`, `quality` | `microsoft/mai-image-2.7-flash`                 |
-| `memory`         | ночной сон: разбирает переписку в память             | `google/gemini-3.1-flash-lite`                  |
-| `embedding`      | считает эмбеддинги для поиска по памяти              | `qwen/qwen3-embedding-8b`                       |
-| `tts`            | записывает голосовые, поля `model` и `voice`         | `google/gemini-3.1-flash-tts-preview`, `Achird` |
+| Поле             | Что делает                                           | По умолчанию                            |
+| ---------------- | ---------------------------------------------------- | --------------------------------------- |
+| `classifier`     | решает, стоит ли влезть в разговор незваным стикером | `openai/gpt-oss-120b`, `reasoning: low` |
+| `sticker_picker` | отбирает стикеры-кандидаты из большой библиотеки     | `openai/gpt-oss-120b`, `reasoning: low` |
+| `vision`         | описывает картинки для моделей без `vision`          | `google/gemini-3.1-flash-lite`          |
+| `media_vision`   | описывает вложения для памяти                        | `google/gemini-3.1-flash-lite`          |
+| `image`          | рисует картинки, поля `provider`, `model`, `quality` | `microsoft/mai-image-2.7-flash`         |
+| `memory`         | ночной сон: разбирает переписку в память             | `google/gemini-3.1-flash-lite`          |
+| `embedding`      | считает эмбеддинги для поиска по памяти              | `qwen/qwen3-embedding-8b`               |
+| `tts`            | записывает голосовые, поля `model` и `voice`         | `google/gemini-3.8-flash-tts`, `Achird` |
 
 У первых четырех и у `memory` те же поля, что у моделей: `provider`, `model`, `provider_order`, `reasoning`. У `embedding` только `provider` и `model`, провайдер там `openrouter` или свой `openai-compatible`. Голос всегда идет через OpenRouter.
 
