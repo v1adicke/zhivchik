@@ -180,7 +180,6 @@ async function generateGeminiSpeech({
     throw new Error("OpenRouter key is required for TTS.");
   }
 
-  const input = instructions ? `${instructions}\n${text}` : text;
   const tts = getTtsSettings();
   const response = await fetch("https://openrouter.ai/api/v1/audio/speech", {
     method: "POST",
@@ -190,7 +189,9 @@ async function generateGeminiSpeech({
     },
     body: JSON.stringify({
       model: tts.model,
-      input,
+      // input звучит дословно, поэтому манера речи идёт отдельным полем
+      input: text,
+      ...(instructions ? { instructions } : {}),
       voice: tts.voice,
       response_format: GEMINI_TTS_OUTPUT_FORMAT,
     }),
@@ -390,14 +391,14 @@ export function createTelegramTools({
 
     generateVoiceMessage: tool({
       description:
-        "Generate a short spoken audio reply from text and send it as a Telegram voice message with Gemini TTS. The text may include Gemini inline audio tags like [whispers], [laughs], [excited], [slowly], or [short pause] when they improve delivery.",
+        "Generate a short spoken audio reply from text and send it as a Telegram voice message with Gemini TTS. The text is read aloud word for word, so emotion, tone and pace go to instructions, never to the text.",
       inputSchema: z.object({
         text: z
           .string()
           .min(1)
           .max(900)
           .describe(
-            "Text to turn into a short voice message. Add inline audio tags such as [whispers], [laughs], [excited], [slowly], or [short pause] only when they fit the reply.",
+            "Only the words to say out loud. For a momentary sound or pause add an inline tag in angle brackets, in English: <laugh>, <giggle>, <sigh>, <gasp>, <cry>, <scream>, <whispers>, <short pause>, <long pause>. Use them only when they fit the reply.",
           ),
         instructions: z
           .string()
@@ -405,7 +406,7 @@ export function createTelegramTools({
           .max(300)
           .optional()
           .describe(
-            "Optional voice direction. Prefer inline audio tags in text for moment-by-moment emotion, pacing, or delivery.",
+            'Optional delivery for the whole message, a short phrase in English: emotion, tone, pace or volume, for example "joyful, shouting" or "slow sad whisper". It is not spoken.',
           ),
       }),
       execute: async ({ text, instructions }) => {
