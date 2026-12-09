@@ -3,6 +3,7 @@ import type { Api } from "grammy";
 import { join } from "node:path";
 import { initConfig, setConfig } from "../src/config";
 import { createTelegramTools } from "../src/tools/telegram";
+import { toSpeechInput, withoutVoiceTags } from "../src/tools/voice-tags";
 import { restoreEnvAfterAll, testConfig, writeConfigDir } from "./helpers";
 
 restoreEnvAfterAll(["OPENROUTER_API_KEY"]);
@@ -57,4 +58,27 @@ test("without directions only the text is sent", async () => {
   const body = await say({ text: "привет" });
   expect(body.input).toBe("привет");
   expect(body).not.toHaveProperty("instructions");
+});
+
+test("old tags are never sent as they are", async () => {
+  const body = await say({ text: "Внимание. [short pause] Конечная [laughs]" });
+  expect(body.input).toBe("Внимание. ... Конечная <laugh>");
+});
+
+test("only known sounds stay in the spoken text", () => {
+  expect(toSpeechInput("[excited] Ура <Laughs hysterically> да")).toBe(
+    "Ура <laugh> да",
+  );
+  expect(toSpeechInput("<whispering> тихо <long pause> <applause>")).toBe(
+    "<whispers> тихо ...",
+  );
+  expect(toSpeechInput("[стикер] 2 < 3 и 5 > 4")).toBe(
+    "[стикер] 2 < 3 и 5 > 4",
+  );
+});
+
+test("the archive keeps only the words", () => {
+  expect(withoutVoiceTags("Ура! <laugh> Получилось [short pause]")).toBe(
+    "Ура! Получилось",
+  );
 });

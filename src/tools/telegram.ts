@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import { getOpenRouterKey, getTtsSettings } from "../ai/model-registry";
 import { getConfig } from "../config";
 import { generateImage, type ToolImage } from "./images";
+import { toSpeechInput, withoutVoiceTags } from "./voice-tags";
 import { addNote, rememberMessage } from "../memory";
 import { enrichMediaLabel, toSavedMessage } from "../session";
 import {
@@ -190,7 +191,7 @@ async function generateGeminiSpeech({
     body: JSON.stringify({
       model: tts.model,
       // input звучит дословно, поэтому манера речи идёт отдельным полем
-      input: text,
+      input: toSpeechInput(text),
       ...(instructions ? { instructions } : {}),
       voice: tts.voice,
       response_format: GEMINI_TTS_OUTPUT_FORMAT,
@@ -398,7 +399,7 @@ export function createTelegramTools({
           .min(1)
           .max(900)
           .describe(
-            "Only the words to say out loud. For a momentary sound or pause add an inline tag in angle brackets, in English: <laugh>, <giggle>, <sigh>, <gasp>, <cry>, <scream>, <whispers>, <short pause>, <long pause>. Use them only when they fit the reply.",
+            "Only the words to say out loud. For a momentary sound add an inline tag in angle brackets, in English: <laugh>, <giggle>, <sigh>, <gasp>, <cry>, <scream>, <whispers>. For a pause write an ellipsis. Use them only when they fit the reply.",
           ),
         instructions: z
           .string()
@@ -426,7 +427,7 @@ export function createTelegramTools({
         );
         await rememberMessage(chatId, {
           ...toSavedMessage(sent, { isFromMe: true }),
-          text,
+          text: withoutVoiceTags(text),
         });
 
         return { ok: true, messageId: sent.message_id };
