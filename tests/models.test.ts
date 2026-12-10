@@ -14,7 +14,7 @@ import {
   supportsVision,
 } from "../src/ai/model-registry";
 import { initConfig, setConfig, updateSettings } from "../src/config";
-import type { ModelConfig } from "../src/config/types";
+import type { ModelConfig, ProviderConfig } from "../src/config/types";
 import { restoreEnvAfterAll, testConfig, writeConfigDir } from "./helpers";
 
 restoreEnvAfterAll(["TEST_Y_KEY", "TEST_CLAUDE_KEY", "OPENROUTER_API_KEY"]);
@@ -23,8 +23,15 @@ type Body = {
   model?: string;
   provider?: Record<string, unknown>;
   reasoning?: unknown;
+  max_tokens?: number;
+  max_completion_tokens?: number;
 };
-type Request = { url: string; headers: Headers; body: Body };
+type Request = {
+  url: string;
+  headers: Headers;
+  body: Body;
+  signal?: AbortSignal | null;
+};
 let last: Request;
 const realFetch = globalThis.fetch;
 
@@ -35,6 +42,7 @@ beforeAll(() => {
       url: String(input),
       headers: new Headers(init?.headers),
       body: JSON.parse(String(init?.body ?? "{}")),
+      signal: init?.signal,
     };
     return Response.json({
       id: "gen",
@@ -113,6 +121,28 @@ test("openai-compatible model hits its base url with its key", async () => {
   expect(last.body.model).toBe("gpt://folder/model");
 });
 
+test("openai itself gets the output limit under its new name", async () => {
+  process.env.TEST_Y_KEY = "secret";
+  const ask = async (baseUrl: string) => {
+    const y = { type: "openai-compatible", baseUrl, apiKeyEnv: "TEST_Y_KEY" };
+    setConfig(
+      testConfig({
+        models: [{ ...models[1]!, id: baseUrl, provider: baseUrl }],
+        providers: { [baseUrl]: y as ProviderConfig },
+        defaultModel: baseUrl,
+      }),
+    );
+    await generateText({
+      model: getChatModel(baseUrl),
+      prompt: "hi",
+      maxOutputTokens: 50,
+    });
+    return [last.body.max_tokens, last.body.max_completion_tokens];
+  };
+  expect(await ask("https://api.openai.com/v1")).toEqual([undefined, 50]);
+  expect(await ask("https://llm.example.test/v1")).toEqual([50, undefined]);
+});
+
 test("service model with low reasoning requires parameters", async () => {
   setConfig(testConfig());
   await generateText({ model: getServiceModel("classifier"), prompt: "hi" });
@@ -188,4 +218,14 @@ test("provider type comes from config, openrouter is built in", () => {
   expect(getProviderType("openrouter")).toBe("openrouter");
   expect(getProviderType("yandex")).toBe("openai-compatible");
   expect(() => getProviderType("nope")).toThrow(/unknown provider "nope"/);
+});
+
+test("only the memory model may think without a time limit", async () => {
+  setConfig(testConfig());
+  for (const kind of ["classifier", "stickerPicker", "mediaVision"] as const) {
+    await generateText({ model: getServiceModel(kind), prompt: "hi" });
+    expect(last.signal).toBeInstanceOf(AbortSignal);
+  }
+  await generateText({ model: getServiceModel("memory"), prompt: "hi" });
+  expect(last.signal).toBeUndefined();
 });

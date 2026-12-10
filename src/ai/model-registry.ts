@@ -1,4 +1,8 @@
-import type { EmbeddingModel, LanguageModel } from "ai";
+import {
+  wrapLanguageModel,
+  type EmbeddingModel,
+  type LanguageModelMiddleware,
+} from "ai";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
@@ -11,6 +15,29 @@ import type {
   ServiceModelConfig,
 } from "../config/types";
 import { openRouterKey } from "../settings";
+
+export const MODEL_TIMEOUT_MS = 120_000;
+
+type Model = Parameters<typeof wrapLanguageModel>[0]["model"];
+
+// Апдейты идут по одному, и зависший запрос держал бы весь чат. Время
+// считается на каждый запрос к модели, тулы в него не входят.
+const requestTimeout: LanguageModelMiddleware = {
+  specificationVersion: "v3",
+  transformParams: async ({ params }) => {
+    const timeout = AbortSignal.timeout(MODEL_TIMEOUT_MS);
+    return {
+      ...params,
+      abortSignal: params.abortSignal
+        ? AbortSignal.any([params.abortSignal, timeout])
+        : timeout,
+    };
+  },
+};
+
+function withTimeout(model: Model): Model {
+  return wrapLanguageModel({ model, middleware: requestTimeout });
+}
 
 let openrouter: {
   key: string | undefined;
@@ -55,7 +82,7 @@ function openRouterExtraBody(
   };
 }
 
-function resolveModel(model: ServiceModelConfig): LanguageModel {
+function resolveModel(model: ServiceModelConfig): Model {
   if (model.provider === "openrouter") {
     return openRouterProvider().chat(model.model, {
       extraBody: openRouterExtraBody(model),
@@ -80,6 +107,14 @@ function resolveModel(model: ServiceModelConfig): LanguageModel {
   return compatibleClient(model.provider, provider).chatModel(model.model);
 }
 
+// новые модели OpenAI на max_tokens отвечают ошибкой
+function renameOutputLimit({
+  max_tokens,
+  ...body
+}: Record<string, unknown>): Record<string, unknown> {
+  return { ...body, max_completion_tokens: max_tokens };
+}
+
 function compatibleClient(
   name: string,
   provider: Extract<ProviderConfig, { type: "openai-compatible" }>,
@@ -90,6 +125,9 @@ function compatibleClient(
       name,
       baseURL: provider.baseUrl,
       apiKey: process.env[provider.apiKeyEnv],
+      ...(new URL(provider.baseUrl).hostname === "api.openai.com"
+        ? { transformRequestBody: renameOutputLimit }
+        : {}),
     });
     compatible.set(name, client);
   }
@@ -122,16 +160,18 @@ export function supportsTools(value: unknown): boolean {
   return findModel(getChatModelId(value))?.tools ?? false;
 }
 
-export function getChatModel(value: unknown): LanguageModel {
+export function getChatModel(value: unknown): Model {
   const model = findModel(getChatModelId(value));
   if (!model) {
     throw new Error(`model "${String(value)}" is not configured`);
   }
-  return resolveModel(model);
+  return withTimeout(resolveModel(model));
 }
 
-export function getServiceModel(kind: ServiceKind): LanguageModel {
-  return resolveModel(getConfig().serviceModels[kind]);
+export function getServiceModel(kind: ServiceKind): Model {
+  const model = resolveModel(getConfig().serviceModels[kind]);
+  // сон идет в фоне и может думать долго
+  return kind === "memory" ? model : withTimeout(model);
 }
 
 export function getProviderType(

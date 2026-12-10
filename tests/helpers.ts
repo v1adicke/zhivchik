@@ -31,3 +31,11 @@ export function restoreEnvAfterAll(names: string[]): void {
     }
   });
 }
+
+/** Запрос без ответа: падает по сигналу, а без него через секунду. */
+export function hang(signal: AbortSignal | null | undefined): Promise<never> {
+  return new Promise((_, reject) => {
+    signal?.addEventListener("abort", () => reject(signal.reason));
+    setTimeout(() => reject(new Error("nobody dropped the request")), 1000);
+  });
+}

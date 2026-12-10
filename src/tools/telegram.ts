@@ -55,6 +55,7 @@ export const TELEGRAM_REACTIONS = [
 const GEMINI_TTS_OUTPUT_FORMAT = "pcm";
 const GEMINI_TTS_SAMPLE_RATE = 24000;
 const GEMINI_TTS_CHANNELS = 1;
+const TTS_TIMEOUT_MS = 120_000;
 const FFMPEG_PATHS = [
   process.env.FFMPEG_PATH,
   "/opt/homebrew/bin/ffmpeg",
@@ -196,6 +197,7 @@ async function generateGeminiSpeech({
       voice: tts.voice,
       response_format: GEMINI_TTS_OUTPUT_FORMAT,
     }),
+    signal: AbortSignal.timeout(TTS_TIMEOUT_MS),
   });
 
   if (!response.ok) {

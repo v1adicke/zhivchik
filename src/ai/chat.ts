@@ -5,7 +5,12 @@ import {
   TELEGRAM_TOOL_DEFINITIONS,
   type TelegramToolContext,
 } from "../tools";
-import { getChatModel, supportsTools, getServiceModel } from "./model-registry";
+import {
+  getChatModel,
+  getServiceModel,
+  MODEL_TIMEOUT_MS,
+  supportsTools,
+} from "./model-registry";
 import { getConfig } from "../config";
 import { buildMessages, type PromptImage } from "./prompt";
 import type { ChatContext } from "../context";
@@ -14,6 +19,9 @@ import {
   shouldRecordAiTelemetryInputs,
   shouldRecordAiTelemetryOutputs,
 } from "../telemetry";
+
+// вместе с размышлениями, иначе модель может думать почти без конца
+const MAX_OUTPUT_TOKENS = 8000;
 
 /**
  * Тулы, после которых текстовый ответ не нужен: голосовое самодостаточно,
@@ -131,6 +139,7 @@ export async function* askChatStream({
     // на реакцию или запоминание факта.
     stopWhen: [stepCountIs(5), stopAfterTerminalTool],
     temperature: 1,
+    maxOutputTokens: MAX_OUTPUT_TOKENS,
     experimental_telemetry: {
       isEnabled: isAiTelemetryEnabled(),
       functionId: "zhivchik.chat",
@@ -159,10 +168,21 @@ export async function* askChatStream({
 
   let suppressTextResponse = false;
   let terminalToolFailed = false;
+  let hasText = false;
   const bufferedText: string[] = [];
 
   for await (const part of result.fullStream) {
     if (part.type === "error") {
+      // голосовое уже ушло, а модель не может остановиться
+      if (suppressTextResponse) {
+        console.error("[chat] ошибка после ответа:", getErrorText(part.error));
+        return;
+      }
+      if (part.error instanceof Error && part.error.name === "TimeoutError") {
+        throw new Error(
+          `модель не ответила за ${MODEL_TIMEOUT_MS / 1000} секунд`,
+        );
+      }
       throw new Error(getErrorText(part.error));
     }
 
@@ -172,6 +192,7 @@ export async function* askChatStream({
     ) {
       // "щас нарисую" перед вызовом не нужен ни при успехе, ни при ошибке
       bufferedText.length = 0;
+      hasText = false;
       if (part.type === "tool-result") {
         suppressTextResponse = true;
       }
@@ -202,6 +223,7 @@ export async function* askChatStream({
       continue;
     }
 
+    hasText ||= part.text.trim().length > 0;
     if (tools || textProtocol) {
       bufferedText.push(part.text);
     } else {
@@ -211,6 +233,10 @@ export async function* askChatStream({
 
   if (suppressTextResponse) {
     return;
+  }
+
+  if (!hasText && (await result.finishReason) === "length") {
+    throw new Error("модель не уложилась в лимит ответа");
   }
 
   if (!textProtocol) {

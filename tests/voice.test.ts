@@ -1,10 +1,15 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import type { Api } from "grammy";
 import { join } from "node:path";
 import { initConfig, setConfig } from "../src/config";
 import { createTelegramTools } from "../src/tools/telegram";
 import { toSpeechInput, withoutVoiceTags } from "../src/tools/voice-tags";
-import { restoreEnvAfterAll, testConfig, writeConfigDir } from "./helpers";
+import {
+  hang,
+  restoreEnvAfterAll,
+  testConfig,
+  writeConfigDir,
+} from "./helpers";
 
 restoreEnvAfterAll(["OPENROUTER_API_KEY"]);
 
@@ -28,7 +33,9 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-async function say(input: { text: string; instructions?: string }) {
+type VoiceInput = { text: string; instructions?: string };
+
+async function run(input: VoiceInput) {
   const api = { sendChatAction: async () => true } as unknown as Api;
   const tools = createTelegramTools({
     api,
@@ -37,11 +44,14 @@ async function say(input: { text: string; instructions?: string }) {
     fromId: 1,
     outbox: {},
   });
-  const run = tools.generateVoiceMessage!.execute!(input, {
+  return tools.generateVoiceMessage!.execute!(input, {
     toolCallId: "1",
     messages: [],
   });
-  await expect(Promise.resolve(run)).rejects.toThrow("OpenRouter TTS failed");
+}
+
+async function say(input: VoiceInput) {
+  await expect(run(input)).rejects.toThrow("OpenRouter TTS failed");
   return bodies[0]!;
 }
 
@@ -81,4 +91,19 @@ test("the archive keeps only the words", () => {
   expect(withoutVoiceTags("Ура! <laugh> Получилось [short pause]")).toBe(
     "Ура! Получилось",
   );
+});
+
+test("a hung voice request is dropped", async () => {
+  const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+  const timeout = spyOn(AbortSignal, "timeout").mockImplementation(() =>
+    realTimeout(20),
+  );
+  globalThis.fetch = (async (_: unknown, init?: RequestInit) =>
+    hang(init?.signal)) as unknown as typeof fetch;
+  try {
+    await expect(run({ text: "привет" })).rejects.toThrow("timed out");
+    expect(timeout).toHaveBeenCalledWith(120_000);
+  } finally {
+    timeout.mockRestore();
+  }
 });
