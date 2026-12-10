@@ -29,7 +29,7 @@ export type BotSettings = {
   };
 };
 
-const reasoning = z.enum(["low", "medium", "high"]);
+const reasoning = z.enum(["none", "low", "medium", "high"]);
 
 const serviceModel = z.object({
   provider: z.string(),

@@ -1,4 +1,5 @@
 import {
+  defaultSettingsMiddleware,
   wrapLanguageModel,
   type EmbeddingModel,
   type LanguageModelMiddleware,
@@ -17,6 +18,9 @@ import type {
 import { openRouterKey } from "../settings";
 
 export const MODEL_TIMEOUT_MS = 120_000;
+// по этой метке OpenRouter держится одного провайдера, и правила бота,
+// одинаковые во всех чатах, читаются у него из кэша
+const CHAT_SESSION = "zhivchik-chat";
 
 type Model = Parameters<typeof wrapLanguageModel>[0]["model"];
 
@@ -82,10 +86,13 @@ function openRouterExtraBody(
   };
 }
 
-function resolveModel(model: ServiceModelConfig): Model {
+function resolveModel(model: ServiceModelConfig, session?: string): Model {
   if (model.provider === "openrouter") {
     return openRouterProvider().chat(model.model, {
-      extraBody: openRouterExtraBody(model),
+      extraBody: {
+        ...openRouterExtraBody(model),
+        ...(session ? { session_id: session } : {}),
+      },
     });
   }
 
@@ -102,7 +109,21 @@ function resolveModel(model: ServiceModelConfig): Model {
       });
       anthropic.set(model.provider, client);
     }
-    return client(model.model);
+    return model.reasoning
+      ? wrapLanguageModel({
+          model: client(model.model),
+          middleware: defaultSettingsMiddleware({
+            settings: {
+              providerOptions: {
+                anthropic:
+                  model.reasoning === "none"
+                    ? { thinking: { type: "disabled" } }
+                    : { effort: model.reasoning },
+              },
+            },
+          }),
+        })
+      : client(model.model);
   }
   return compatibleClient(model.provider, provider).chatModel(model.model);
 }
@@ -165,7 +186,7 @@ export function getChatModel(value: unknown): Model {
   if (!model) {
     throw new Error(`model "${String(value)}" is not configured`);
   }
-  return withTimeout(resolveModel(model));
+  return withTimeout(resolveModel(model, CHAT_SESSION));
 }
 
 export function getServiceModel(kind: ServiceKind): Model {

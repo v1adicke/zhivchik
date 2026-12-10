@@ -124,6 +124,19 @@ test("service models merge with defaults", async () => {
   });
 });
 
+test("reasoning works with openrouter and anthropic only", async () => {
+  const load = async (type: string) =>
+    loadConfig(
+      await writeConfigDir({
+        "bot.yaml": `providers:\n  own: { type: ${type}, base_url: https://example.test/v1, api_key_env: TEST_Y_KEY }\nservice_models:\n  media_vision: { provider: own, model: m, reasoning: none }\n`,
+      }),
+    );
+  expect((await load("anthropic")).serviceModels.mediaVision.reasoning).toBe(
+    "none",
+  );
+  await expect(load("openai-compatible")).rejects.toThrow(/reasoning/);
+});
+
 test("seed stickers get ready and seed", async () => {
   const dir = await writeConfigDir({
     "stickers.json":

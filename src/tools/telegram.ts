@@ -13,11 +13,8 @@ import { generateImage, type ToolImage } from "./images";
 import { toSpeechInput, withoutVoiceTags } from "./voice-tags";
 import { addNote, rememberMessage } from "../memory";
 import { enrichMediaLabel, toSavedMessage } from "../session";
-import {
-  getStickerById,
-  searchStickers,
-  type StickerEntry,
-} from "../stickers/library";
+import { getStickerById, type StickerEntry } from "../stickers/library";
+import { selectStickerCandidates } from "../stickers/select";
 import { STICKER_SEARCH_LIMIT } from "../types";
 
 export const TELEGRAM_REACTIONS = [
@@ -142,13 +139,12 @@ export type TelegramToolContext = {
   images?: ToolImage[];
   /** Куда тулы складывают отложенные действия. */
   outbox?: TelegramOutbox;
-  /** Стикеры, доступные модели на выбор. Пусто — тул не даётся. */
+  /** Стикеры, которые модель видит сразу, в описании sendSticker. */
   stickerCandidates?: StickerEntry[];
   /**
-   * Давать ли searchStickers в незваном режиме. Тул не терминальный, и
-   * каждый вызов стоит лишнего запроса с полным промптом, поэтому он
-   * оправдан только когда библиотека не влезла в список кандидатов
-   * целиком — иначе модель и так видит каждый стикер.
+   * Давать ли searchStickers. Каждый поиск стоит лишнего запроса с полным
+   * промптом, поэтому он нужен, только когда библиотека не влезла в список
+   * целиком. Нет ни списка, ни поиска — нет и sendSticker.
    */
   allowStickerSearch?: boolean;
   /**
@@ -437,11 +433,8 @@ export function createTelegramTools({
     }),
 
     generateImage: tool({
-      description: `Draw a picture and send it as a Telegram photo instead of a text reply. Use it when someone asks you to draw, generate or edit an image.${
-        images?.length
-          ? ` The message has ${images.length} attached image(s): set editAttached to edit or restyle them.`
-          : ""
-      }`,
+      description:
+        "Draw a picture and send it as a Telegram photo instead of a text reply. Use it when someone asks you to draw, generate or edit an image. If the message or the one it replies to has images, set editAttached to edit or restyle them.",
       inputSchema: z.object({
         prompt: z
           .string()
@@ -505,13 +498,12 @@ export function createTelegramTools({
     delete tools.generateImage;
   }
 
-  // Тул собирается на каждое сообщение из отобранных кандидатов: держать
-  // всю библиотеку в enum и в описании — это тысячи токенов в каждом
-  // запросе и разъезжающаяся точность выбора.
-  if (outbox && stickerCandidates.length > 0) {
+  const listed = stickerCandidates.length > 0;
+  if (outbox && allowStickerSearch) {
     tools.searchStickers = tool({
-      description:
-        "Search the sticker library by meaning. Use it when you decided a sticker would land but none of the ones listed in sendSticker fits — describe the vibe, emotion, or subject you want and you get back matching sticker ids.",
+      description: `Search the sticker library by meaning. Use it when you decided a sticker would land${
+        listed ? " but none of the ones listed in sendSticker fits" : ""
+      } — describe the vibe, emotion, or subject you want and you get back matching sticker ids.`,
       inputSchema: z.object({
         query: z
           .string()
@@ -522,7 +514,7 @@ export function createTelegramTools({
           ),
       }),
       execute: async ({ query }) => {
-        const found = await searchStickers({
+        const { candidates: found } = await selectStickerCandidates({
           query,
           limit: STICKER_SEARCH_LIMIT,
         });
@@ -536,24 +528,32 @@ export function createTelegramTools({
         };
       },
     });
+  }
 
+  if (outbox && (listed || allowStickerSearch)) {
     tools.sendSticker = tool({
-      description: `Reply with a sticker INSTEAD of a text reply — calling this means you send no text at all, so never use it when the message needs words.\nUse it when the user explicitly asks for a sticker, or when a sticker nails the moment better than anything you could write. Judge the fit yourself from the descriptions.\nIf nothing here fits but you still want a sticker, call searchStickers and send an id it returns.\nAvailable stickers:\n${formatStickerCandidates(
-        stickerCandidates,
-      )}`,
+      description: `Reply with a sticker INSTEAD of a text reply — calling this means you send no text at all, so never use it when the message needs words.\nUse it when the user explicitly asks for a sticker, or when a sticker nails the moment better than anything you could write. Judge the fit yourself from the descriptions.\n${
+        listed
+          ? `Available stickers:\n${formatStickerCandidates(stickerCandidates)}${
+              allowStickerSearch
+                ? "\nIf nothing here fits but you still want a sticker, call searchStickers and send an id it returns."
+                : ""
+            }`
+          : "Call searchStickers first and send an id it returns."
+      }`,
       inputSchema: z.object({
         stickerId: z
           .string()
           .min(1)
           .describe(
-            "The id of the sticker to send: either from the list above or from searchStickers results.",
+            "The id of the sticker to send, exactly as listed or returned by searchStickers.",
           ),
       }),
       execute: async ({ stickerId }) => {
         const entry = await getStickerById(stickerId);
         if (!entry || entry.status !== "ready") {
           throw new Error(
-            `No sticker with id "${stickerId}". Call searchStickers to see what exists.`,
+            `No sticker with id "${stickerId}". Use only an id you were given.`,
           );
         }
 
@@ -566,16 +566,8 @@ export function createTelegramTools({
   // Незваным бот может только кинуть стикер или промолчать. Убираем
   // остальное здесь, а не собираем отдельный набор, чтобы определения
   // тулов не разъезжались по двум веткам.
-  //
-  // searchStickers даётся только при allowStickerSearch: он НЕ
-  // терминальный, и поиск стоит ещё одного запроса с полным промптом.
-  // Пока библиотека влезает в список кандидатов целиком, искать в ней
-  // нечего — модель уже видит каждый стикер.
   if (unprompted) {
-    const allowed = new Set(["sendSticker", "sendNoMessage"]);
-    if (allowStickerSearch) {
-      allowed.add("searchStickers");
-    }
+    const allowed = new Set(["searchStickers", "sendSticker", "sendNoMessage"]);
     for (const name of Object.keys(tools)) {
       if (!allowed.has(name)) {
         delete tools[name];

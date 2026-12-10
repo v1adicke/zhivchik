@@ -2,7 +2,7 @@ import { z } from "zod";
 
 z.config(z.locales.ru());
 
-const reasoning = z.enum(["low", "medium", "high"]);
+const reasoning = z.enum(["none", "low", "medium", "high"]);
 
 const serviceModel = z
   .object({

@@ -14,7 +14,11 @@ import {
   supportsVision,
 } from "../src/ai/model-registry";
 import { initConfig, setConfig, updateSettings } from "../src/config";
-import type { ModelConfig, ProviderConfig } from "../src/config/types";
+import type {
+  ModelConfig,
+  ProviderConfig,
+  Reasoning,
+} from "../src/config/types";
 import { restoreEnvAfterAll, testConfig, writeConfigDir } from "./helpers";
 
 restoreEnvAfterAll(["TEST_Y_KEY", "TEST_CLAUDE_KEY", "OPENROUTER_API_KEY"]);
@@ -25,6 +29,9 @@ type Body = {
   reasoning?: unknown;
   max_tokens?: number;
   max_completion_tokens?: number;
+  thinking?: unknown;
+  output_config?: unknown;
+  session_id?: string;
 };
 type Request = {
   url: string;
@@ -110,6 +117,14 @@ test("openrouter model sends provider order", async () => {
     order: ["baidu/fp8"],
     allow_fallbacks: false,
   });
+});
+
+test("chat requests ask openrouter for the same provider every time", async () => {
+  setConfig(testConfig({ models, providers, defaultModel: "glm" }));
+  await generateText({ model: getChatModel("glm"), prompt: "hi" });
+  expect(last.body.session_id).toBe("zhivchik-chat");
+  await generateText({ model: getServiceModel("classifier"), prompt: "hi" });
+  expect(last.body).not.toHaveProperty("session_id");
 });
 
 test("openai-compatible model hits its base url with its key", async () => {
@@ -228,4 +243,45 @@ test("only the memory model may think without a time limit", async () => {
   }
   await generateText({ model: getServiceModel("memory"), prompt: "hi" });
   expect(last.signal).toBeUndefined();
+});
+
+test("claude models take the reasoning setting", async () => {
+  process.env.TEST_CLAUDE_KEY = "secret";
+  const ask = async (reasoning?: Reasoning) => {
+    setConfig(
+      testConfig({
+        providers: {
+          claude: { type: "anthropic", apiKeyEnv: "TEST_CLAUDE_KEY" },
+        },
+        serviceModels: {
+          ...testConfig().serviceModels,
+          mediaVision: {
+            provider: "claude",
+            model: "claude-haiku-5-5",
+            reasoning,
+          },
+        },
+      }),
+    );
+    // ответ в формате OpenAI, важен только запрос
+    await generateText({
+      model: getServiceModel("mediaVision"),
+      prompt: "hi",
+    }).catch(() => {});
+    return last.body;
+  };
+  expect((await ask("none")).thinking).toEqual({ type: "disabled" });
+  expect((await ask("low")).output_config).toEqual({ effort: "low" });
+  expect(await ask()).not.toHaveProperty("thinking");
+});
+
+test("openrouter can be told not to think", async () => {
+  const { serviceModels } = testConfig();
+  const classifier = {
+    ...serviceModels.classifier,
+    reasoning: "none" as const,
+  };
+  setConfig(testConfig({ serviceModels: { ...serviceModels, classifier } }));
+  await generateText({ model: getServiceModel("classifier"), prompt: "hi" });
+  expect(last.body.reasoning).toEqual({ effort: "none" });
 });

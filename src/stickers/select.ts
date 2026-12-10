@@ -22,7 +22,6 @@ export type StickerSelection = {
 const shortlistSchema = z.object({
   stickerIds: z
     .array(z.string())
-    .max(STICKER_SHORTLIST_LIMIT)
     .describe("id подходящих стикеров, самые уместные первыми"),
 });
 
@@ -110,11 +109,46 @@ export async function selectStickerCandidates({
   try {
     const picked = await askModelForShortlist(query, usable);
     if (picked.length > 0) {
-      return { candidates: picked, complete: false, semantic: true };
+      return {
+        candidates: picked.slice(0, limit),
+        complete: false,
+        semantic: true,
+      };
     }
   } catch (error) {
     console.error("[stickers] отбор кандидатов не удался:", error);
   }
 
   return fallback();
+}
+
+/**
+ * Стикеры для ответа. Большую библиотеку модель с тулами ищет сама, когда уже
+ * решила кинуть стикер: почти все ответы обходятся без него, а отбор стоил
+ * запроса со всем каталогом. Порядок по id, чтобы описание тула не менялось
+ * от ответа к ответу и попадало в кэш провайдера.
+ */
+export async function stickersForReply({
+  query,
+  limit,
+  tools,
+}: {
+  query: string;
+  limit: number;
+  tools: boolean;
+}): Promise<{
+  stickerCandidates: StickerEntry[];
+  allowStickerSearch: boolean;
+}> {
+  if (!tools) {
+    const { candidates } = await selectStickerCandidates({ query, limit });
+    return { stickerCandidates: candidates, allowStickerSearch: false };
+  }
+  const usable = await getUsableStickers();
+  return usable.length > limit
+    ? { stickerCandidates: [], allowStickerSearch: true }
+    : {
+        stickerCandidates: usable.sort((a, b) => a.id.localeCompare(b.id)),
+        allowStickerSearch: false,
+      };
 }

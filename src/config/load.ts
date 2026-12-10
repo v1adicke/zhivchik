@@ -124,8 +124,11 @@ function checkModels(config: BotConfig): void {
     if (model.provider !== "openrouter" && model.providerOrder) {
       fail(`${path}.provider_order`, "работает только с openrouter");
     }
-    if (model.provider !== "openrouter" && model.reasoning) {
-      fail(`${path}.reasoning`, "работает только с openrouter");
+    if (
+      model.reasoning &&
+      config.providers[model.provider]?.type === "openai-compatible"
+    ) {
+      fail(`${path}.reasoning`, "работает только с openrouter и anthropic");
     }
   }
 

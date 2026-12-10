@@ -23,7 +23,7 @@ export type SettingField =
   | "defaultModel"
   | `serviceModels.${ServiceKind | "image" | "tts" | "embedding"}`;
 
-export type Reasoning = "low" | "medium" | "high";
+export type Reasoning = "none" | "low" | "medium" | "high";
 
 export type ProviderConfig =
   | { type: "openai-compatible"; baseUrl: string; apiKeyEnv: string }

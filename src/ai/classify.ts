@@ -17,7 +17,6 @@ const verdictSchema = z.object({
     ),
   reason: z
     .string()
-    .max(120)
     .describe("Максимум несколько слов, почему. Не разворачивай мысль."),
 });
 

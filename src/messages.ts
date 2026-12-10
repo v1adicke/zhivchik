@@ -1,14 +1,14 @@
 import type { PhotoSize, Sticker } from "@grammyjs/types";
 import { askChatStream } from "./ai/chat";
 import { describeImage } from "./ai/describe-image";
-import { supportsVision } from "./ai/model-registry";
+import { supportsTools, supportsVision } from "./ai/model-registry";
 import { buildChatContext } from "./context";
 import { recordMentions, rememberMessage, resetChatContext } from "./memory";
 import { getConfig } from "./config";
 import { findRefusal, formatRefusal } from "./refusal";
 import { getSessionModelId, toSavedMessage } from "./session";
 import { getStickerById } from "./stickers/library";
-import { selectStickerCandidates } from "./stickers/select";
+import { stickersForReply } from "./stickers/select";
 import { downloadTelegramImage, getLargestPhoto } from "./telegram-files";
 import { replyInChunks, TELEGRAM_MESSAGE_LIMIT } from "./telegram-text";
 import type { TelegramOutbox } from "./tools";
@@ -272,9 +272,7 @@ export async function handleMessage(ctx: MyContext): Promise<void> {
       imageDescription,
     );
 
-    // Контекст читается с диска, отбор стикеров может сходить в модель —
-    // друг от друга они не зависят, поэтому идут параллельно.
-    const [context, stickerSelection] = await Promise.all([
+    const [context, stickerTools] = await Promise.all([
       buildChatContext({
         chatId: ctx.chat.id,
         targetMessageId: userMessage.message_id,
@@ -290,15 +288,15 @@ export async function handleMessage(ctx: MyContext): Promise<void> {
         botName: ctx.me.first_name,
         mode: "reply",
       }),
-      selectStickerCandidates({
+      stickersForReply({
         query: userMessageText,
         limit: STICKER_CANDIDATE_LIMIT,
+        tools: supportsTools(modelId),
       }),
     ]);
     context.target ??= toSavedMessage(userMessage, { botId: ctx.me.id });
 
     const outbox: TelegramOutbox = {};
-    const stickerCandidates = stickerSelection?.candidates ?? [];
 
     const telegramToolContext = {
       api: ctx.api,
@@ -308,7 +306,7 @@ export async function handleMessage(ctx: MyContext): Promise<void> {
       fromId: userMessage.from?.id,
       images: collectedImages,
       outbox,
-      stickerCandidates,
+      ...stickerTools,
     };
 
     const chatTitle = "title" in ctx.chat ? ctx.chat.title : undefined;

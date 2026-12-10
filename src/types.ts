@@ -17,8 +17,8 @@ export const TRANSCRIPT_CHAR_BUDGET = 14000;
 export const PARTICIPANTS_LIMIT = 25;
 /**
  * Сколько стикеров показываем модели прямо в описании тула. Пока библиотека
- * меньше — она уходит целиком, и выбор полностью за моделью; сверх лимита
- * остаток ищется тулом searchStickers.
+ * меньше — она уходит целиком, и выбор полностью за моделью; большую модель
+ * ищет сама тулом searchStickers.
  */
 export const STICKER_CANDIDATE_LIMIT = 60;
 /**

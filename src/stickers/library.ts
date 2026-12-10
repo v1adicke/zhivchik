@@ -36,7 +36,8 @@ type StickerFile = {
   stickers: Record<string, StickerEntry>;
 };
 
-const stickersPath = process.env.STICKERS_FILE ?? "data/stickers.json";
+const DEFAULT_PATH = process.env.STICKERS_FILE ?? "data/stickers.json";
+let stickersPath = DEFAULT_PATH;
 
 /** Сколько стикеров держим в библиотеке. Файл лежит в volume и иначе рос бы вечно. */
 const MAX_STORED_STICKERS = 500;
@@ -140,6 +141,17 @@ function scheduleFlush(): void {
     flushTimer = null;
     void flushStickers();
   }, FLUSH_DELAY_MS);
+}
+
+/** Берёт библиотеку из другого файла. Несохранённое в прежней пропадает. */
+export function openStickers(path = DEFAULT_PATH): void {
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  stickersPath = path;
+  cache = null;
+  dirty = false;
 }
 
 /** Немедленно сбрасывает библиотеку на диск (используется при остановке бота). */
@@ -398,36 +410,6 @@ export async function pickStickerCandidates({
     .sort(byPopularity);
 
   return [...picked, ...popular.slice(0, limit - picked.length)];
-}
-
-/**
- * Поиск по библиотеке — этим тулом пользуется сама модель, когда решила,
- * что стикер уместен, и хочет посмотреть, есть ли подходящий.
- */
-export async function searchStickers({
-  query,
-  limit,
-}: {
-  query: string;
-  limit: number;
-}): Promise<StickerEntry[]> {
-  const library = await loadLibrary();
-  const usable = Object.values(library.stickers).filter(isUsable);
-
-  const tokens = tokenize(query);
-  if (tokens.length === 0) {
-    return usable.sort((a, b) => b.seenCount - a.seenCount).slice(0, limit);
-  }
-
-  return usable
-    .map((entry) => ({
-      entry,
-      score: countMatchingTokens(stickerHaystack(entry), tokens),
-    }))
-    .filter((item) => item.score > 0)
-    .sort((a, b) => b.score - a.score || b.entry.seenCount - a.entry.seenCount)
-    .slice(0, limit)
-    .map((item) => item.entry);
 }
 
 /** Находит стикер в библиотеке по данным из Telegram. Нужно для /check. */
