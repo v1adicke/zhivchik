@@ -24,6 +24,7 @@ import {
   splitByDays,
   writeSleep,
   type SleepResult,
+  sleepResultSchema,
 } from "../src/memory";
 import { searchTerms } from "../src/text-search";
 import { testConfig } from "./helpers";
@@ -128,6 +129,7 @@ function validResult(): SleepResult {
 function anthropicWithFetch(
   bodies: Record<string, unknown>[],
   result: SleepResult,
+  text = JSON.stringify(result),
 ) {
   const provider = createAnthropic({
     apiKey: "test",
@@ -138,7 +140,7 @@ function anthropicWithFetch(
         type: "message",
         role: "assistant",
         model: "claude-opus-5-5",
-        content: [{ type: "text", text: JSON.stringify(result) }],
+        content: [{ type: "text", text }],
         stop_reason: "end_turn",
         stop_sequence: null,
         usage: { input_tokens: 100, output_tokens: 50 },
@@ -389,7 +391,7 @@ test("a sleep after clearing memory does not reread the slept archive", async ()
   expect(promptText(model)).not.toContain("#35 [");
 });
 
-test("anthropic requests use native structured output", async () => {
+test("anthropic gets the schema as text, its grammar cannot hold it", async () => {
   const bodies: Record<string, unknown>[] = [];
   seedChat(1, 40);
   const outcome = await sleepChat("1", {
@@ -402,11 +404,24 @@ test("anthropic requests use native structured output", async () => {
   expect(
     (body.tool_choice as { type?: string } | undefined)?.type ?? "auto",
   ).not.toMatch(/^(any|tool)$/);
-  expect(body.output_config).toMatchObject({
-    format: { type: "json_schema" },
-  });
+  expect(body).not.toHaveProperty("output_config.format");
+  const [schema] = body.system as { text: string }[];
+  for (const field of Object.keys(sleepResultSchema.shape)) {
+    expect(schema!.text).toContain(`"${field}"`);
+  }
   const tools = (body.tools as { name: string }[]).map((tool) => tool.name);
   expect(tools.sort()).toEqual(["searchArchive", "searchMemory"]);
+});
+
+test("anthropic may wrap its json in a code block", async () => {
+  seedChat(1, 40);
+  const result = validResult();
+  const text = `\`\`\`json\n${JSON.stringify(result)}\n\`\`\``;
+  const outcome = await sleepChat("1", {
+    model: anthropicWithFetch([], result, text),
+    embed: fakeEmbed,
+  });
+  expect(outcome.status).toBe("done");
 });
 
 function compatibleWithFetch(

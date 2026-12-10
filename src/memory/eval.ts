@@ -14,9 +14,19 @@ import {
   stemRarity,
   type MemoryBlock,
 } from "./recall";
-import { providerOptions } from "./sleep";
+import { isAnthropic } from "./sleep";
 import { getEpisode } from "./store";
 import type { EmbedFn } from "./vectors";
+
+/**
+ * Новые модели Anthropic отвечают 400 на принудительный tool_choice, а без
+ * этой опции @ai-sdk/anthropic может просить JSON принудительным вызовом тула.
+ */
+function providerOptions(model: LanguageModel) {
+  return isAnthropic(model)
+    ? { anthropic: { structuredOutputMode: "outputFormat" as const } }
+    : undefined;
+}
 
 const KINDS = ["who", "when", "what", "nickname", "plan", "none"] as const;
 const WINDOW_SIZE = 40;

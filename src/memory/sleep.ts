@@ -1,4 +1,5 @@
 import {
+  extractJsonMiddleware,
   generateText,
   JSONParseError,
   NoObjectGeneratedError,
@@ -6,7 +7,9 @@ import {
   stepCountIs,
   tool,
   TypeValidationError,
+  wrapLanguageModel,
   type LanguageModel,
+  type LanguageModelMiddleware,
   type ModelMessage,
 } from "ai";
 import { z } from "zod";
@@ -126,7 +129,7 @@ export function setSleepDeps(deps: SleepDeps): void {
 function resolveDeps(deps: SleepDeps): Deps {
   const merged = { ...defaults, ...deps };
   return {
-    model: merged.model ?? getServiceModel("memory"),
+    model: withTextSchema(merged.model ?? getServiceModel("memory")),
     embed: merged.embed ?? defaultEmbed,
     now: merged.now ?? (() => new Date()),
     isAdmin: merged.isAdmin ?? isAdminId,
@@ -134,18 +137,37 @@ function resolveDeps(deps: SleepDeps): Deps {
   };
 }
 
-function isAnthropic(model: LanguageModel): boolean {
+export function isAnthropic(model: LanguageModel): boolean {
   return typeof model !== "string" && model.provider === "anthropic.messages";
 }
 
 /**
- * Новые модели Anthropic отвечают 400 на принудительный tool_choice, а без
- * этой опции @ai-sdk/anthropic может просить JSON принудительным вызовом тула.
+ * Anthropic собирает из схемы ответа грамматику, и для сна она выходит больше
+ * разрешенной. Поэтому схема уходит текстом, а ответ проверяет zod.
  */
-export function providerOptions(model: LanguageModel) {
-  return isAnthropic(model)
-    ? { anthropic: { structuredOutputMode: "outputFormat" as const } }
-    : undefined;
+const textSchema: LanguageModelMiddleware = {
+  specificationVersion: "v3",
+  transformParams: async ({ params: { responseFormat, ...params } }) => {
+    if (responseFormat?.type !== "json" || !responseFormat.schema) {
+      return { ...params, responseFormat };
+    }
+    const content = `Когда закончишь с инструментами, ответь одним JSON по этой схеме, без пояснений и markdown. Обязательные поля есть всегда, пустые списки пиши как [].\n${JSON.stringify(responseFormat.schema)}`;
+    return {
+      ...params,
+      prompt: [{ role: "system", content }, ...params.prompt],
+    };
+  },
+};
+
+function withTextSchema(model: LanguageModel): LanguageModel {
+  return typeof model !== "string" &&
+    model.specificationVersion === "v3" &&
+    isAnthropic(model)
+    ? wrapLanguageModel({
+        model,
+        middleware: [textSchema, extractJsonMiddleware()],
+      })
+    : model;
 }
 
 /**
@@ -701,7 +723,6 @@ async function sleepPart(
     prepareStep: ({ stepNumber }) =>
       stepNumber === SLEEP_TOOL_STEPS - 1 ? { toolChoice: "none" } : {},
     maxOutputTokens: SLEEP_MAX_OUTPUT_TOKENS,
-    providerOptions: providerOptions(deps.model),
     abortSignal: deps.signal,
   });
   const write = checkResult(chatId, part, result.output, context, lastPart);
@@ -861,7 +882,6 @@ export async function refreshRareCards(
       }),
       output: Output.object({ schema: refreshResultSchema }),
       maxOutputTokens: SLEEP_MAX_OUTPUT_TOKENS,
-      providerOptions: providerOptions(resolved.model),
       abortSignal: resolved.signal,
     });
     const output = result.output;

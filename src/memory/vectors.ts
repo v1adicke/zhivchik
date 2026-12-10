@@ -11,7 +11,8 @@ import {
 } from "./vector-cache";
 
 export const EMBED_DIMS = 1024;
-export const EMBED_TIMEOUT_MS = 400;
+// OpenRouter обычно отвечает за полсекунды, но бывает и за полторы
+export const EMBED_TIMEOUT_MS = 1500;
 
 const BATCH_SIZE = 100;
 

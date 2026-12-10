@@ -83,6 +83,17 @@ test("a hanging api does not hold the query longer than the timeout", async () =
   expect(performance.now() - started).toBeLessThan(150);
 });
 
+test("an ordinary openrouter delay is not too slow for recall", async () => {
+  const result = await embedQuery("что угодно", {
+    embed: async (texts, signal) => {
+      await Bun.sleep(700);
+      signal?.throwIfAborted();
+      return fakeEmbed(texts);
+    },
+  });
+  expect(result).toBeDefined();
+});
+
 test("a failing query embed returns undefined", async () => {
   const result = await embedQuery("что угодно", {
     embed: async () => {
