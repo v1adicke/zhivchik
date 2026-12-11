@@ -1,6 +1,6 @@
 import { autoRetry } from "@grammyjs/auto-retry";
 import { stream } from "@grammyjs/stream";
-import { session, type Bot } from "grammy";
+import { session, type Bot, type Middleware } from "grammy";
 import {
   accessControl,
   allowCommand,
@@ -20,7 +20,10 @@ import { registerSetup, setupGate } from "./setup";
 import type { MyContext } from "./types";
 import { unpromptedStickers } from "./unprompted";
 
-export function setupBot(bot: Bot<MyContext>): void {
+export function setupBot(
+  bot: Bot<MyContext>,
+  plugins?: Middleware<MyContext>,
+): void {
   bot.api.config.use(autoRetry());
   bot.use(stream());
   bot.use(
@@ -92,6 +95,10 @@ export function setupBot(bot: Bot<MyContext>): void {
   bot.command("autoreply", autoReplyCommand);
   bot.command("settings", settingsCommand);
   bot.use(botCommands);
+
+  if (plugins) {
+    bot.use(plugins);
+  }
 
   bot.on("message", handleMessage);
 }

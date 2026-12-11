@@ -22,6 +22,7 @@ import {
 import type { MyContext } from "./types";
 import { botCommands } from "./commands";
 import { setupBot } from "./bot";
+import { loadPlugins, startPlugins, type Plugin } from "./plugins";
 import { resumeStickerDescriptions } from "./stickers/ingest";
 import { flushStickers } from "./stickers/library";
 
@@ -29,6 +30,7 @@ initializeTelemetry();
 
 const configDir = process.env.CONFIG_DIR ?? "config";
 const token = process.env.TELEGRAM_API_KEY ?? "";
+let plugins: Plugin[] = [];
 try {
   if (!token) {
     throw new ConfigError(
@@ -37,6 +39,7 @@ try {
   }
   await initConfig(configDir);
   parseAdminIds(process.env.ADMIN_IDS ?? "");
+  plugins = await loadPlugins(configDir);
 } catch (error) {
   if (!(error instanceof ConfigError)) {
     throw error;
@@ -80,7 +83,8 @@ void embedMissing().catch((error) => {
   );
 });
 
-setupBot(bot);
+const runningPlugins = await startPlugins(plugins, { bot, configDir });
+setupBot(bot, runningPlugins.middleware);
 
 await botCommands.setCommands(bot);
 
@@ -92,6 +96,7 @@ if (getConfig().features.mediaIngest) {
 
 async function stop() {
   bot.stop();
+  await runningPlugins.stop();
   stopSleep();
   closeMemoryDb();
   await flushStickers();

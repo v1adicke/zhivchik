@@ -4,6 +4,7 @@ import { setConfig, withTelegramName } from "./config";
 import { buildTextProtocolPrompt } from "./tools";
 import { unpromptedPossible } from "./unprompted";
 import { ConfigError, loadConfig } from "./config/load";
+import { loadPlugins } from "./plugins";
 
 const dir = process.argv[2] ?? process.env.CONFIG_DIR ?? "config";
 
@@ -48,6 +49,11 @@ try {
         textProtocol: false,
       }),
     ]);
+  }
+
+  const plugins = await loadPlugins(dir);
+  if (plugins.length > 0) {
+    prompts.push(["плагины", plugins.map((plugin) => plugin.name).join("\n")]);
   }
 
   console.log(

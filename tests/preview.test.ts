@@ -31,6 +31,24 @@ test("preview fails on a broken config", async () => {
   expect(run.stderr.toString()).toContain("colour");
 });
 
+test("preview fails on a broken plugin", async () => {
+  const dir = await writeConfigDir({
+    "plugins/bad.ts": `export default { name: "x" };`,
+  });
+  const run = Bun.spawnSync(["bun", "run", "src/prompt-preview.ts", dir]);
+  expect(run.exitCode).toBe(1);
+  expect(run.stderr.toString()).toContain("plugins/bad.ts");
+});
+
+test("preview lists plugins", async () => {
+  const dir = await writeConfigDir({
+    "plugins/ping.ts": `export default { name: "ping", setup() {} };`,
+  });
+  const run = Bun.spawnSync(["bun", "run", "src/prompt-preview.ts", dir]);
+  expect(run.exitCode).toBe(0);
+  expect(run.stdout.toString()).toContain("=== плагины ===\nping");
+});
+
 const preview = (dir: string) =>
   Bun.spawnSync(["bun", "run", "src/prompt-preview.ts", dir]).stdout.toString();
 

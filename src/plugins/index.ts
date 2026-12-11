@@ -114,6 +114,7 @@ export async function startPlugins(
     }
     middleware.use(composer);
     stops.push(...own);
+    console.log(`[plugins] ${plugin.name} запущен`);
   }
 
   return { middleware, stop: () => runStops(stops) };

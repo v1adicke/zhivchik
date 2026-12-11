@@ -1,7 +1,7 @@
 import { afterAll } from "bun:test";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { defaultConfig } from "../src/config/defaults";
 import type { BotConfig } from "../src/config/types";
 
@@ -14,7 +14,9 @@ export async function writeConfigDir(
 ): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "zhivchik-config-"));
   for (const [name, content] of Object.entries(files)) {
-    await writeFile(join(dir, name), content);
+    const path = join(dir, name);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, content);
   }
   return dir;
 }
