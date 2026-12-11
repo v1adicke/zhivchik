@@ -45,6 +45,7 @@ export function defaultConfig(): BotConfig {
       voice: true,
       unpromptedStickers: true,
       mediaIngest: false,
+      webSearch: false,
     },
     memory: { sleepHour: 4 },
     providers: {},

@@ -3,6 +3,7 @@ import {
   wrapLanguageModel,
   type EmbeddingModel,
   type LanguageModelMiddleware,
+  type Tool,
 } from "ai";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
@@ -179,6 +180,22 @@ export function supportsVision(value: unknown): boolean {
 /** Умеет ли модель вызывать тулы. Без этого промпт про них молчит. */
 export function supportsTools(value: unknown): boolean {
   return findModel(getChatModelId(value))?.tools ?? false;
+}
+
+/** Поиск в интернете ищет сам OpenRouter, поэтому он есть только у его моделей с тулами. */
+export function webSearchEnabled(value: unknown): boolean {
+  const model = findModel(getChatModelId(value));
+  return (
+    getConfig().features.webSearch &&
+    model?.provider === "openrouter" &&
+    model.tools
+  );
+}
+
+export function getWebSearchTool(): Tool {
+  // у ai своя копия @ai-sdk/provider-utils, поэтому Tool от провайдера
+  // OpenRouter для TypeScript другой тип, хотя устроен так же
+  return openRouterProvider().tools.webSearch({}) as unknown as Tool;
 }
 
 export function getChatModel(value: unknown): Model {

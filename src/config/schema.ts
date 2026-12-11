@@ -47,6 +47,7 @@ export const botFileSchema = z
         voice: z.boolean().optional(),
         unprompted_stickers: z.boolean().optional(),
         media_ingest: z.boolean().optional(),
+        web_search: z.boolean().optional(),
       })
       .strict()
       .optional(),

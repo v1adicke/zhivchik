@@ -79,6 +79,7 @@ export type BotConfig = {
     voice: boolean;
     unpromptedStickers: boolean;
     mediaIngest: boolean;
+    webSearch: boolean;
   };
   memory: { sleepHour: number };
   providers: Record<string, ProviderConfig>;

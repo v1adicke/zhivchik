@@ -24,6 +24,22 @@ test("preview prints all three prompts", async () => {
   expect(out).toContain("[ТЕБЯ НЕ ЗВАЛИ");
 });
 
+test("preview shows the web search rules when the bot searches", async () => {
+  const dir = await writeConfigDir({
+    "bot.yaml": "features:\n  web_search: true\n  media_ingest: true\n",
+  });
+  const run = Bun.spawnSync(["bun", "run", "src/prompt-preview.ts", dir]);
+  const out = run.stdout.toString();
+  expect(run.exitCode).toBe(0);
+  const [own = "", group = "", unprompted] = out.split(
+    /=== группа ===|=== незваный ===/,
+  );
+  expect(own).toContain("Поиск в интернете:");
+  expect(group).toContain("Поиск в интернете:");
+  expect(unprompted).toBeDefined();
+  expect(unprompted).not.toContain("Поиск в интернете:");
+});
+
 test("preview fails on a broken config", async () => {
   const dir = await writeConfigDir({ "bot.yaml": "colour: red\n" });
   const run = Bun.spawnSync(["bun", "run", "src/prompt-preview.ts", dir]);
