@@ -102,6 +102,14 @@ test("loads files and folders in name order and skips other files", async () => 
   expect(plugins.map((p) => p.name)).toEqual(["a", "b"]);
 });
 
+test("type declarations are not plugins", async () => {
+  const dir = await withPlugins({
+    "a.ts": plugin("a"),
+    "types.d.ts": "export type Thing = string;",
+  });
+  expect((await loadPlugins(dir)).map((p) => p.name)).toEqual(["a"]);
+});
+
 test("a broken export names the file", async () => {
   const dir = await withPlugins({ "bad.ts": `export default { name: "x" };` });
   const error = await loadPlugins(dir).catch((e: unknown) => e);
@@ -181,6 +189,59 @@ test("a setup that never finishes is skipped", async () => {
     setupTimeoutMs: 50,
   });
   expect(await send(middleware, bot, "привет")).toBe(true);
+});
+
+test("a setup that finishes after the timeout is still cleaned up", async () => {
+  const { bot } = testBot();
+  let cleaned = false;
+  const late: Plugin = {
+    name: "late",
+    async setup(api) {
+      await Bun.sleep(80);
+      api.onStop(() => {
+        cleaned = true;
+      });
+    },
+  };
+  await startPlugins([late], { bot, configDir: ".", setupTimeoutMs: 20 });
+  await Bun.sleep(120);
+  expect(cleaned).toBe(true);
+});
+
+test("a stuck stop hook does not hold the others", async () => {
+  const { bot } = testBot();
+  const order: string[] = [];
+  const hooks: Plugin = {
+    name: "hooks",
+    setup(api) {
+      api.onStop(() => order.push("first"));
+      api.onStop(() => new Promise(() => {}));
+    },
+  };
+  const { stop } = await startPlugins([hooks], {
+    bot,
+    configDir: ".",
+    stopTimeoutMs: 20,
+  });
+  await stop();
+  expect(order).toEqual(["first"]);
+});
+
+test("a failed setup with a stuck hook does not hold the start", async () => {
+  const { bot } = testBot();
+  const broken: Plugin = {
+    name: "broken",
+    setup(api) {
+      api.onStop(() => new Promise(() => {}));
+      throw new Error("нет ключа");
+    },
+  };
+  const started = await startPlugins([broken], {
+    bot,
+    configDir: ".",
+    stopTimeoutMs: 20,
+  });
+  expect(started.middleware).toBeDefined();
 });
 
 test("stop runs every hook even if one throws", async () => {

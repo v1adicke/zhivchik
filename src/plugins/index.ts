@@ -11,6 +11,7 @@ import type { MyContext } from "../types";
 import { voiceText } from "./voice";
 
 export const PLUGIN_SETUP_TIMEOUT_MS = 10_000;
+export const PLUGIN_STOP_TIMEOUT_MS = 5_000;
 
 export type PluginApi = {
   bot: Composer<MyContext>;
@@ -75,14 +76,21 @@ export async function loadPlugins(configDir: string): Promise<Plugin[]> {
 
 export async function startPlugins(
   plugins: Plugin[],
-  deps: { bot: Bot<MyContext>; configDir: string; setupTimeoutMs?: number },
+  deps: {
+    bot: Bot<MyContext>;
+    configDir: string;
+    setupTimeoutMs?: number;
+    stopTimeoutMs?: number;
+  },
 ): Promise<RunningPlugins> {
+  const stopTimeoutMs = deps.stopTimeoutMs ?? PLUGIN_STOP_TIMEOUT_MS;
   const middleware = new Composer<MyContext>();
   const stops: Array<() => unknown> = [];
 
   for (const plugin of plugins) {
     const composer = new Composer<MyContext>();
     const own: Array<() => unknown> = [];
+    let failed = false;
     const api: PluginApi = {
       bot: composer,
       telegram: deps.bot.api,
@@ -95,8 +103,14 @@ export async function startPlugins(
       voice: (text, opts) => voiceText(text, opts),
       isAdmin: isAdminId,
       configDir: deps.configDir,
+      // setup мог доработать после таймаута: такой плагин уже выключен,
+      // его хук вызываем сразу
       onStop: (fn) => {
-        own.push(fn);
+        if (failed) {
+          void runStops([fn], stopTimeoutMs);
+        } else {
+          own.push(fn);
+        }
       },
     };
 
@@ -104,12 +118,14 @@ export async function startPlugins(
       await withTimeout(
         Promise.resolve().then(() => plugin.setup(api)),
         deps.setupTimeoutMs ?? PLUGIN_SETUP_TIMEOUT_MS,
+        "setup",
       );
     } catch (error) {
+      failed = true;
       console.error(
         `[plugins] ${plugin.name} не запустился, работаю без него: ${errorText(error)}`,
       );
-      await runStops(own);
+      await runStops(own, stopTimeoutMs);
       continue;
     }
     middleware.use(composer);
@@ -117,13 +133,15 @@ export async function startPlugins(
     console.log(`[plugins] ${plugin.name} запущен`);
   }
 
-  return { middleware, stop: () => runStops(stops) };
+  return { middleware, stop: () => runStops(stops, stopTimeoutMs) };
 }
 
 async function pluginFile(path: string): Promise<string | undefined> {
   const info = await stat(path);
   if (info.isFile()) {
-    return /\.(ts|js)$/.test(path) ? path : undefined;
+    return /\.(ts|js)$/.test(path) && !path.endsWith(".d.ts")
+      ? path
+      : undefined;
   }
   const index = join(path, "index.ts");
   const indexInfo = await stat(index).catch(() => undefined);
@@ -142,21 +160,28 @@ function isPlugin(value: unknown): value is Plugin {
   );
 }
 
-async function runStops(fns: Array<() => unknown>): Promise<void> {
+async function runStops(
+  fns: Array<() => unknown>,
+  timeoutMs: number,
+): Promise<void> {
   for (const fn of [...fns].reverse()) {
     try {
-      await fn();
+      await withTimeout(Promise.resolve().then(fn), timeoutMs, "хук остановки");
     } catch (error) {
-      console.error(`[plugins] остановка упала: ${errorText(error)}`);
+      console.error(`[plugins] при остановке: ${errorText(error)}`);
     }
   }
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  what: string,
+): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      reject(new Error(`setup не уложился в ${ms / 1000} с`));
+      reject(new Error(`${what} не закончился за ${ms / 1000} с`));
     }, ms);
   });
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
