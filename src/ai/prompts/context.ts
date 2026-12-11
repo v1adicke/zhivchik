@@ -95,11 +95,15 @@ function dayKey(unixSeconds: number): string {
   return `${date.getUTCFullYear()}-${date.getUTCMonth()}-${date.getUTCDate()}`;
 }
 
-function formatDay(unixSeconds: number): string {
-  const date = toChatTime(unixSeconds);
+function dayLabel(date: Date, { year = false } = {}): string {
   const month = MONTHS[date.getUTCMonth()] ?? "";
   const weekday = WEEKDAYS[date.getUTCDay()] ?? "";
-  return `${date.getUTCDate()} ${month} (${weekday})`;
+  const yearPart = year ? ` ${date.getUTCFullYear()}` : "";
+  return `${date.getUTCDate()} ${month}${yearPart} (${weekday})`;
+}
+
+function formatDay(unixSeconds: number): string {
+  return dayLabel(toChatTime(unixSeconds));
 }
 
 function authorLabel(msg: SavedMessage, selfLabel: string): string {
@@ -168,14 +172,23 @@ export function buildChatMetaSuffix({
   chatTitle,
   chatType,
   userName,
+  timezoneOffsetHours,
 }: {
   chatTitle?: string;
   chatType?: string;
   userName: string;
+  timezoneOffsetHours: number;
 }): string {
+  // без года модель не отличит свежие новости из поиска от прошлогодних
+  const today = dayLabel(
+    new Date(Date.now() + timezoneOffsetHours * 3_600_000),
+    {
+      year: true,
+    },
+  );
   const chatMeta =
     chatTitle || chatType
       ? `\nТекущий чат: ${[chatType, chatTitle].filter(Boolean).join(" — ")}.`
       : "";
-  return `${chatMeta}\nИмя автора входящего сообщения: ${userName}.`;
+  return `\nСегодня ${today}.${chatMeta}\nИмя автора входящего сообщения: ${userName}.`;
 }
