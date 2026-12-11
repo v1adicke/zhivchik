@@ -1,4 +1,4 @@
-import { expect, spyOn, test } from "bun:test";
+import { expect, setSystemTime, spyOn, test } from "bun:test";
 import { buildMessages } from "../src/ai/prompt";
 import {
   buildSystemPrompt,
@@ -338,4 +338,20 @@ test("the sleep rules and the text protocol know how to forget", () => {
   expect(SLEEP_RULES).toContain("и не записывай того, о чем просят забыть");
   expect(SLEEP_RULES).toContain("только о");
   expect(buildTextProtocolPrompt([])).toContain("[[забыть:");
+});
+
+test("prompt tells the model today's date with the year in chat time", () => {
+  setSystemTime(new Date("2026-12-11T20:00:00Z"));
+  try {
+    const config = testConfig({ timezoneOffsetHours: 3 });
+    expect(buildSystemPrompt({ ...base, config })).toContain(
+      "Сегодня 11 декабря 2026 (пт).",
+    );
+    setSystemTime(new Date("2026-12-11T22:30:00Z"));
+    expect(buildSystemPrompt({ ...base, config })).toContain(
+      "Сегодня 12 декабря 2026 (сб).",
+    );
+  } finally {
+    setSystemTime();
+  }
 });
