@@ -139,6 +139,13 @@ test("the project has a license and a changelog", async () => {
   expect(await read("CHANGELOG.md")).toContain("## 1.0.0");
 });
 
+test("the config guide describes plugins", async () => {
+  const guide = await read("CONFIG.md");
+  for (const word of ["config/plugins", "voice", "remember", "onStop"]) {
+    expect(guide).toContain(word);
+  }
+});
+
 test("the config guide describes the memory commands", async () => {
   const guide = await read("CONFIG.md");
   for (const command of ["memory:import", "memory:eval"]) {

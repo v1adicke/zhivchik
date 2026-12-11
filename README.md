@@ -28,6 +28,8 @@
 | `core.md`       | свои базовые правила вместо встроенных, если в `bot.yaml` стоит `core_rules: file` |
 | `stickers.json` | стартовые стикеры                                                                  |
 
+Свой код можно подключить плагином из `config/plugins/`, не трогая движок.
+
 Пример лежит в `config.example/`, все поля и форматы описаны в [CONFIG.md](CONFIG.md). Какой промпт получит модель, покажет `bun run prompt:preview config`.
 
 ## Команды
