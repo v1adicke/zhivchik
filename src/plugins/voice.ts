@@ -2,7 +2,7 @@ import { generateText, type LanguageModel } from "ai";
 import { getChatModel } from "../ai/model-registry";
 import { getConfig } from "../config";
 import type { BotConfig } from "../config/types";
-import { getSessionModelId, initial } from "../session";
+import { getSessionModelId, initial, type SessionData } from "../session";
 import { fileSessionStorage } from "../session-storage";
 import {
   isAiTelemetryEnabled,
@@ -21,11 +21,15 @@ ${name}, тебе дали сообщение, которое надо пере�
 Верни только текст сообщения.`;
 }
 
-export async function voiceModelId(chatId?: number | string): Promise<string> {
+export async function voiceModelId(
+  chatId?: number | string,
+  readSession: (key: string) => Promise<SessionData | undefined> = (key) =>
+    Promise.resolve(fileSessionStorage.read(key)),
+): Promise<string> {
   if (chatId === undefined) {
     return getConfig().defaultModel;
   }
-  const session = await fileSessionStorage.read(`chat:${chatId}`);
+  const session = await readSession(`chat:${chatId}`);
   return getSessionModelId(session ?? initial());
 }
 

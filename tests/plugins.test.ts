@@ -435,8 +435,13 @@ function describeVoice() {
   });
 
   test("voice uses the model the chat picked", async () => {
-    expect(await voiceModelId(5)).toBe("fast");
-    expect(await voiceModelId(6)).toBe("main");
+    // сессии читаем через подставную функцию: кэш файла сессий общий для всех тестовых файлов
+    const sessions: Record<string, { modelId?: string }> = {
+      "chat:5": { modelId: "fast" },
+    };
+    const read = (key: string) => Promise.resolve(sessions[key]);
+    expect(await voiceModelId(5, read)).toBe("fast");
+    expect(await voiceModelId(6, read)).toBe("main");
     expect(await voiceModelId()).toBe("main");
   });
 
