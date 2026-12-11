@@ -1,4 +1,4 @@
-import { supportsTools } from "./ai/model-registry";
+import { supportsTools, webSearchEnabled } from "./ai/model-registry";
 import { buildSystemPrompt } from "./ai/prompts";
 import { setConfig, withTelegramName } from "./config";
 import { buildTextProtocolPrompt } from "./tools";
@@ -13,6 +13,7 @@ try {
   setConfig(config);
 
   const tools = supportsTools(config.defaultModel);
+  const webSearch = webSearchEnabled(config.defaultModel);
   const group = { chatType: "supergroup", chatTitle: "Чат" };
   const actions = tools ? "" : `\n\n${buildTextProtocolPrompt([])}`;
   const prompts: Array<[string, string]> = [
@@ -24,6 +25,7 @@ try {
         chatType: "private",
         tools,
         textProtocol: !tools,
+        webSearch,
       }) + actions,
     ],
     [
@@ -34,6 +36,7 @@ try {
         ...group,
         tools,
         textProtocol: !tools,
+        webSearch,
       }) + actions,
     ],
   ];

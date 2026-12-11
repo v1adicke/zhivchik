@@ -52,6 +52,7 @@ const settingsSchema = z.object({
       voice: z.boolean().optional(),
       unpromptedStickers: z.boolean().optional(),
       mediaIngest: z.boolean().optional(),
+      webSearch: z.boolean().optional(),
     })
     .optional(),
   models: z

@@ -252,6 +252,7 @@ export async function loadConfig(dir: string): Promise<BotConfig> {
       unpromptedStickers:
         file.features?.unprompted_stickers ?? base.features.unpromptedStickers,
       mediaIngest: file.features?.media_ingest ?? base.features.mediaIngest,
+      webSearch: file.features?.web_search ?? base.features.webSearch,
     },
     providers: Object.fromEntries(
       Object.entries(file.providers ?? {}).map(([name, provider]) => [

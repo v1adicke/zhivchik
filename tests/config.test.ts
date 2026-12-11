@@ -25,6 +25,7 @@ test("no config dir gives defaults", async () => {
     voice: true,
     unpromptedStickers: true,
     mediaIngest: false,
+    webSearch: false,
   });
 });
 

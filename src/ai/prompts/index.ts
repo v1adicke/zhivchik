@@ -27,6 +27,9 @@ export const STICKER_RULES = `Стикеры: Стикер — это ВМЕСТ
 Если стикер просят прямо — кидаешь без разговоров. В остальных случаях решай сам по описаниям: если есть стикер, который бьёт в момент точнее любого текста, иногда отвечай одним им — это живее, чем расписывать словами.
 Кидать стикеры на каждую вторую реплику — духота хуже спама смайликами.`;
 
+export const WEB_SEARCH_RULES = `Поиск в интернете: ищи, только когда для ответа нужны свежие факты (новости, цены, курсы, расписания, события после того, что ты знаешь) или ты не уверен в факте. Для болтовни, шуток и того, что знаешь и так, не ищи.
+Найденное пересказывай своими словами, ссылку давай, только если она правда нужна.`;
+
 function fillTemplate(template: string, vars: Record<string, string>): string {
   return template.replace(/\{\{(\w+)\}\}/g, (full, key: string) => {
     if (key in vars) {
@@ -65,6 +68,8 @@ export type BuildSystemPromptOptions = {
   tools: boolean;
   /** Тулы эмулируются текстовыми маркерами — стикеры всё равно доступны. */
   textProtocol: boolean;
+  /** К тулам ответа подключен поиск OpenRouter. */
+  webSearch?: boolean;
 };
 
 export function buildSystemPrompt(opts: BuildSystemPromptOptions): string {
@@ -96,6 +101,7 @@ export function buildSystemPrompt(opts: BuildSystemPromptOptions): string {
     (opts.tools || opts.textProtocol) && stickersAvailable(config)
       ? STICKER_RULES
       : undefined,
+    opts.webSearch ? WEB_SEARCH_RULES : undefined,
     context,
     opts.unprompted ? UNPROMPTED_RULES : decision,
   ].filter(Boolean);

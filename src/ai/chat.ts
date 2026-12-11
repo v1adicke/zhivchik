@@ -8,8 +8,10 @@ import {
 import {
   getChatModel,
   getServiceModel,
+  getWebSearchTool,
   MODEL_TIMEOUT_MS,
   supportsTools,
+  webSearchEnabled,
 } from "./model-registry";
 import { getConfig } from "../config";
 import { buildMessages, type PromptImage } from "./prompt";
@@ -107,6 +109,8 @@ export async function* askChatStream({
   // Модель без тулов просит действия текстовыми маркерами. Разобрать их
   // можно только по целому ответу, поэтому такой ответ не стримим.
   const textProtocol = !toolsEnabled && telegramToolContext != null;
+  const webSearch =
+    !unprompted && webSearchEnabled(modelId) ? getWebSearchTool() : undefined;
   const messages = buildMessages({
     config: getConfig(),
     userName,
@@ -117,17 +121,21 @@ export async function* askChatStream({
     chatType,
     unprompted,
     tools: toolsEnabled,
+    webSearch: webSearch != null,
     stickerCandidates: textProtocol
       ? telegramToolContext.stickerCandidates
       : undefined,
   });
-  const tools =
+  const telegramTools =
     telegramToolContext && toolsEnabled
       ? createTelegramTools({
           ...telegramToolContext,
           mode: unprompted ? "unprompted" : "invited",
         })
       : undefined;
+  const tools = webSearch
+    ? { ...telegramTools, web_search: webSearch }
+    : telegramTools;
 
   const result = streamText({
     model: unprompted

@@ -29,6 +29,7 @@ export function buildMessages({
   chatType,
   unprompted,
   tools,
+  webSearch,
   stickerCandidates,
 }: {
   config: BotConfig;
@@ -40,6 +41,7 @@ export function buildMessages({
   chatType?: string;
   unprompted?: boolean;
   tools: boolean;
+  webSearch?: boolean;
   /** Кандидаты для текстового протокола: у моделей без тулов списка больше негде взять. */
   stickerCandidates?: StickerEntry[];
 }): ModelMessage[] {
@@ -57,6 +59,7 @@ export function buildMessages({
       unprompted,
       tools,
       textProtocol,
+      webSearch,
     }),
   });
 

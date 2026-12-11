@@ -53,6 +53,7 @@ test("feature switches remove tools", () => {
         voice: false,
         unpromptedStickers: true,
         mediaIngest: false,
+        webSearch: false,
       },
     }),
   );

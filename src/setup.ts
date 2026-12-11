@@ -75,6 +75,7 @@ const FEATURE_LABELS: Record<Feature, string> = {
   voice: "Голосовые",
   unpromptedStickers: "Незваные стикеры",
   mediaIngest: "Сбор медиа",
+  webSearch: "Поиск в интернете",
 };
 
 const HINTS: Record<Field, string> = {
