@@ -155,7 +155,7 @@ test("the config guide describes the memory commands", async () => {
 
 test("the changelog starts with the latest release", async () => {
   const log = await read("CHANGELOG.md");
-  expect(log.match(/^## .*/m)?.[0]).toBe("## 1.4.0");
+  expect(log.match(/^## .*/m)?.[0]).toBe("## 1.4.1");
 });
 
 type Def = {
