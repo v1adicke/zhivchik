@@ -278,6 +278,29 @@ test("stop cleans up a setup that never finished", async () => {
   expect(cleaned).toBe(true);
 });
 
+test("stop waits for a cleanup that is already running", async () => {
+  const { bot } = testBot();
+  let done = false;
+  const slow: Plugin = {
+    name: "slow",
+    async setup(api) {
+      api.onStop(async () => {
+        await Bun.sleep(60);
+        done = true;
+      });
+      await Bun.sleep(40);
+    },
+  };
+  const { stop } = await startPlugins([slow], {
+    bot,
+    configDir: ".",
+    setupTimeoutMs: 20,
+  });
+  await Bun.sleep(50);
+  await stop();
+  expect(done).toBe(true);
+});
+
 test("a stuck stop hook does not hold the others", async () => {
   const { bot } = testBot();
   const order: string[] = [];

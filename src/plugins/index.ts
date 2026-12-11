@@ -153,23 +153,18 @@ type PluginRun = {
 function pluginRun(stopTimeoutMs: number): PluginRun {
   const controller = new AbortController();
   const hooks: Array<() => unknown> = [];
-  let cleaned = false;
+  let cleaning: Promise<void> | undefined;
   return {
     controller,
     onStop: (fn) => {
-      if (cleaned) {
+      if (cleaning) {
         void runStops([fn], stopTimeoutMs);
       } else {
         hooks.push(fn);
       }
     },
-    cleanup: async () => {
-      if (cleaned) {
-        return;
-      }
-      cleaned = true;
-      await runStops(hooks, stopTimeoutMs);
-    },
+    // один и тот же промис, чтобы остановка бота дождалась уже идущей очистки
+    cleanup: () => (cleaning ??= runStops(hooks, stopTimeoutMs)),
   };
 }
 
