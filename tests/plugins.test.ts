@@ -208,6 +208,76 @@ test("a setup that finishes after the timeout is still cleaned up", async () => 
   expect(cleaned).toBe(true);
 });
 
+test("a slow setup is cleaned up after it really finishes", async () => {
+  const { bot } = testBot();
+  let opened = false;
+  let closedOpen = false;
+  const slow: Plugin = {
+    name: "slow",
+    async setup(api) {
+      api.onStop(() => {
+        closedOpen = opened;
+      });
+      await Bun.sleep(80);
+      opened = true;
+    },
+  };
+  await startPlugins([slow], { bot, configDir: ".", setupTimeoutMs: 20 });
+  await Bun.sleep(120);
+  expect(closedOpen).toBe(true);
+});
+
+test("a switched off plugin sees its signal aborted", async () => {
+  const { bot } = testBot();
+  let aborted: boolean[] = [];
+  const slow: Plugin = {
+    name: "slow",
+    async setup(api) {
+      aborted.push(api.signal.aborted);
+      await Bun.sleep(60);
+      aborted.push(api.signal.aborted);
+    },
+  };
+  const fine: Plugin = {
+    name: "fine",
+    setup(api) {
+      api.onStop(() => aborted.push(api.signal.aborted));
+    },
+  };
+  const { stop } = await startPlugins([slow, fine], {
+    bot,
+    configDir: ".",
+    setupTimeoutMs: 20,
+  });
+  await Bun.sleep(100);
+  expect(aborted).toEqual([false, true]);
+  aborted = [];
+  await stop();
+  expect(aborted).toEqual([true]);
+});
+
+test("stop cleans up a setup that never finished", async () => {
+  const { bot } = testBot();
+  let cleaned = false;
+  const stuck: Plugin = {
+    name: "stuck",
+    setup(api) {
+      api.onStop(() => {
+        cleaned = true;
+      });
+      return new Promise(() => {});
+    },
+  };
+  const { stop } = await startPlugins([stuck], {
+    bot,
+    configDir: ".",
+    setupTimeoutMs: 20,
+  });
+  expect(cleaned).toBe(false);
+  await stop();
+  expect(cleaned).toBe(true);
+});
+
 test("a stuck stop hook does not hold the others", async () => {
   const { bot } = testBot();
   const order: string[] = [];

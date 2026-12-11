@@ -20,6 +20,7 @@ export type PluginApi = {
   voice(text: string, opts?: { chatId?: number | string }): Promise<string>;
   isAdmin(userId: number): boolean;
   configDir: string;
+  signal: AbortSignal;
   onStop(fn: () => unknown): void;
 };
 
@@ -85,12 +86,12 @@ export async function startPlugins(
 ): Promise<RunningPlugins> {
   const stopTimeoutMs = deps.stopTimeoutMs ?? PLUGIN_STOP_TIMEOUT_MS;
   const middleware = new Composer<MyContext>();
-  const stops: Array<() => unknown> = [];
+  const runs: PluginRun[] = [];
 
   for (const plugin of plugins) {
+    const run = pluginRun(stopTimeoutMs);
+    runs.push(run);
     const composer = new Composer<MyContext>();
-    const own: Array<() => unknown> = [];
-    let failed = false;
     const api: PluginApi = {
       bot: composer,
       telegram: deps.bot.api,
@@ -103,37 +104,73 @@ export async function startPlugins(
       voice: (text, opts) => voiceText(text, opts),
       isAdmin: isAdminId,
       configDir: deps.configDir,
-      // setup мог доработать после таймаута: такой плагин уже выключен,
-      // его хук вызываем сразу
-      onStop: (fn) => {
-        if (failed) {
-          void runStops([fn], stopTimeoutMs);
-        } else {
-          own.push(fn);
-        }
-      },
+      signal: run.controller.signal,
+      onStop: run.onStop,
     };
 
+    const setup = Promise.resolve().then(() => plugin.setup(api));
     try {
       await withTimeout(
-        Promise.resolve().then(() => plugin.setup(api)),
+        setup,
         deps.setupTimeoutMs ?? PLUGIN_SETUP_TIMEOUT_MS,
         "setup",
       );
     } catch (error) {
-      failed = true;
+      run.controller.abort(error);
       console.error(
         `[plugins] ${plugin.name} не запустился, работаю без него: ${errorText(error)}`,
       );
-      await runStops(own, stopTimeoutMs);
+      if (error instanceof TimeoutError) {
+        // setup еще идет и может успеть что-то открыть, поэтому убираем
+        // за ним, когда он правда закончится, или при остановке бота
+        void setup.catch(() => {}).finally(run.cleanup);
+      } else {
+        await run.cleanup();
+      }
       continue;
     }
     middleware.use(composer);
-    stops.push(...own);
     console.log(`[plugins] ${plugin.name} запущен`);
   }
 
-  return { middleware, stop: () => runStops(stops, stopTimeoutMs) };
+  return {
+    middleware,
+    stop: async () => {
+      for (const run of [...runs].reverse()) {
+        run.controller.abort();
+        await run.cleanup();
+      }
+    },
+  };
+}
+
+type PluginRun = {
+  controller: AbortController;
+  onStop(fn: () => unknown): void;
+  cleanup(): Promise<void>;
+};
+
+function pluginRun(stopTimeoutMs: number): PluginRun {
+  const controller = new AbortController();
+  const hooks: Array<() => unknown> = [];
+  let cleaned = false;
+  return {
+    controller,
+    onStop: (fn) => {
+      if (cleaned) {
+        void runStops([fn], stopTimeoutMs);
+      } else {
+        hooks.push(fn);
+      }
+    },
+    cleanup: async () => {
+      if (cleaned) {
+        return;
+      }
+      cleaned = true;
+      await runStops(hooks, stopTimeoutMs);
+    },
+  };
 }
 
 async function pluginFile(path: string): Promise<string | undefined> {
@@ -173,6 +210,8 @@ async function runStops(
   }
 }
 
+class TimeoutError extends Error {}
+
 function withTimeout<T>(
   promise: Promise<T>,
   ms: number,
@@ -181,7 +220,7 @@ function withTimeout<T>(
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      reject(new Error(`${what} не закончился за ${ms / 1000} с`));
+      reject(new TimeoutError(`${what} не закончился за ${ms / 1000} с`));
     }, ms);
   });
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
