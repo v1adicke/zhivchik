@@ -36,6 +36,17 @@ const TEXT_SUPPRESSING_TOOLS = new Set<string>(
   ).map((definition) => definition.name),
 );
 
+const TOOL_NAMES = new Set(
+  TELEGRAM_TOOL_DEFINITIONS.map((definition) => definition.name.toLowerCase()),
+);
+
+// Модель иногда пишет имя тула текстом вместо вызова, в чат такое не отправляем
+function isToolNameOnly(text: string): boolean {
+  return TOOL_NAMES.has(
+    text.replace(/[\s`'"*()[\]{}.,!?:;]/g, "").toLowerCase(),
+  );
+}
+
 /**
  * Эти же тулы завершают шаг. Без них SDK после тула отправляет его
  * результат обратно и ждёт ещё один ответ модели — за полный промпт,
@@ -248,7 +259,9 @@ export async function* askChatStream({
   }
 
   if (!textProtocol) {
-    yield* bufferedText;
+    if (!isToolNameOnly(bufferedText.join(""))) {
+      yield* bufferedText;
+    }
     return;
   }
 
@@ -256,7 +269,7 @@ export async function* askChatStream({
     text: bufferedText.join(""),
     context: telegramToolContext,
   });
-  if (cleaned.length > 0) {
+  if (cleaned.length > 0 && !isToolNameOnly(cleaned)) {
     yield cleaned;
   }
 }
