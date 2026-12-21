@@ -131,6 +131,20 @@ test("no error after the answer is already given by a tool", async () => {
   expect(bodies).toHaveLength(1);
 });
 
+test("a tool name written as text is not sent", async () => {
+  replyWith(
+    () => sse(chunk({ content: "sendNoMessage" }, "stop")),
+    () => sse(chunk({ content: "`sendNoMessage()`" }, "stop")),
+  );
+  expect(await ask()).toBe("");
+  expect(await ask()).toBe("");
+});
+
+test("a reply that only mentions a tool is still sent", async () => {
+  replyWith(() => sse(chunk({ content: "не буду sendNoMessage" }, "stop")));
+  expect(await ask()).toBe("не буду sendNoMessage");
+});
+
 test("a slow tool does not use up the time of the model", async () => {
   timeouts.mockImplementationOnce(() => realTimeout(50));
   replyWith(
