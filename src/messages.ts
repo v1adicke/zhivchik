@@ -5,6 +5,7 @@ import { supportsTools, supportsVision } from "./ai/model-registry";
 import { buildChatContext } from "./context";
 import { recordMentions, rememberMessage, resetChatContext } from "./memory";
 import { getConfig } from "./config";
+import type { PluginReply, ReplyInfo } from "./plugins";
 import { findRefusal, formatRefusal } from "./refusal";
 import { getSessionModelId, toSavedMessage } from "./session";
 import { getStickerById } from "./stickers/library";
@@ -211,7 +212,10 @@ export function stripAddress(
   return result.trim();
 }
 
-export async function handleMessage(ctx: MyContext): Promise<void> {
+export async function handleMessage(
+  ctx: MyContext,
+  pluginReply?: (info: ReplyInfo) => Promise<PluginReply | undefined>,
+): Promise<void> {
   try {
     if (!shouldRespondToMessage(ctx)) {
       return;
@@ -296,6 +300,17 @@ export async function handleMessage(ctx: MyContext): Promise<void> {
     ]);
     context.target ??= toSavedMessage(userMessage, { botId: ctx.me.id });
 
+    const plugin = await pluginReply?.({
+      chatId: ctx.chat.id,
+      chatType: ctx.chat.type,
+      messageId: userMessage.message_id,
+      threadId: userMessage.message_thread_id,
+      fromId: userMessage.from?.id,
+      fromName: userName,
+      text: userMessageText,
+      transcript: context.transcript,
+    });
+
     const outbox: TelegramOutbox = {};
 
     const telegramToolContext = {
@@ -331,6 +346,7 @@ export async function handleMessage(ctx: MyContext): Promise<void> {
           images,
           chatTitle,
           chatType,
+          plugin,
         })) {
           fullText += chunk;
         }
@@ -362,6 +378,7 @@ export async function handleMessage(ctx: MyContext): Promise<void> {
         images,
         chatTitle,
         chatType,
+        plugin,
       });
       const firstChunk = await aiStream.next();
 

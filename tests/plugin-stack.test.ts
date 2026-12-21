@@ -29,6 +29,8 @@ const { initConfig } = await import("../src/config");
 const { startPlugins } = await import("../src/plugins");
 
 const texts: string[] = [];
+const replies: Array<{ chatId: number; text: string; transcript: unknown[] }> =
+  [];
 const bot = new Bot<MyContext>("123:abc", {
   botInfo: {
     id: 999,
@@ -80,18 +82,22 @@ beforeAll(async () => {
           : true,
     } as never;
   });
-  const { middleware } = await startPlugins(
+  const running = await startPlugins(
     [
       {
         name: "bang",
         setup(api) {
           api.bot.hears(/^[!/]/, (ctx) => ctx.reply("плагин"));
+          api.onReply((info) => {
+            replies.push(info);
+            return undefined;
+          });
         },
       },
     ],
     { bot, configDir: dir },
   );
-  setupBot(bot, middleware);
+  setupBot(bot, running);
 });
 
 test("a plugin answers before the regular reply", async () => {
@@ -108,4 +114,18 @@ test("built-in commands still win over plugins", async () => {
   const sent = await say("/settings");
   expect(sent).not.toContain("плагин");
   expect(sent.some((text) => text.includes("модель"))).toBe(true);
+});
+
+test("the reply hook sees the message the bot answers", async () => {
+  replies.length = 0;
+  await say("как дела");
+  expect(replies).toHaveLength(1);
+  expect(replies[0]).toMatchObject({ chatId: 5, text: "как дела" });
+  expect(Array.isArray(replies[0]!.transcript)).toBe(true);
+});
+
+test("a message the plugin answered does not reach the reply hook", async () => {
+  replies.length = 0;
+  await say("!дев");
+  expect(replies).toHaveLength(0);
 });

@@ -473,3 +473,141 @@ function describeVoice() {
     expect(system).toContain("ворчливый дед с гаража");
   });
 }
+
+const replyInfo = {
+  chatId: 5,
+  chatType: "supergroup",
+  messageId: 1,
+  fromName: "Аня",
+  text: "привет",
+  transcript: [],
+};
+
+function replyTool(final = false) {
+  return { description: "d", input: { type: "object" }, final, run: () => {} };
+}
+
+test("without reply hooks plugins add nothing to the reply", async () => {
+  const { bot } = testBot();
+  const { reply } = await startPlugins([{ name: "a", setup() {} }], {
+    bot,
+    configDir: ".",
+  });
+  expect(await reply(replyInfo)).toBeUndefined();
+});
+
+test("parts from several plugins come together", async () => {
+  const { bot } = testBot();
+  const seen: string[] = [];
+  const first: Plugin = {
+    name: "first",
+    setup(api) {
+      api.onReply((info) => {
+        seen.push(info.text);
+        return {
+          note: "заметка 1",
+          tools: { goAway: replyTool(true) },
+          review: (text) => (text === "плохо" ? "переделай" : undefined),
+        };
+      });
+    },
+  };
+  const second: Plugin = {
+    name: "second",
+    setup(api) {
+      api.onReply(async () => ({
+        note: "заметка 2",
+        tools: { wave: replyTool() },
+      }));
+    },
+  };
+  const { reply } = await startPlugins([first, second], {
+    bot,
+    configDir: ".",
+  });
+  const parts = await reply(replyInfo);
+  expect(seen).toEqual(["привет"]);
+  expect(parts?.notes).toEqual(["заметка 1", "заметка 2"]);
+  expect(Object.keys(parts?.tools ?? {})).toEqual(["goAway", "wave"]);
+  expect(parts?.review?.("плохо")).toBe("переделай");
+  expect(parts?.review?.("норм")).toBeUndefined();
+});
+
+test("a blank hint from one plugin does not hide another's", async () => {
+  const { bot } = testBot();
+  const blank: Plugin = {
+    name: "blank",
+    setup(api) {
+      api.onReply(() => ({ review: () => "  " }));
+    },
+  };
+  const strict: Plugin = {
+    name: "strict",
+    setup(api) {
+      api.onReply(() => ({ review: () => "переделай" }));
+    },
+  };
+  const { reply } = await startPlugins([blank, strict], {
+    bot,
+    configDir: ".",
+  });
+  const parts = await reply(replyInfo);
+  expect(parts?.review?.("текст")).toBe("переделай");
+});
+
+test("a plugin whose setup failed takes no part in the reply", async () => {
+  const { bot } = testBot();
+  const broken: Plugin = {
+    name: "broken",
+    setup(api) {
+      api.onReply(() => ({ note: "не должна" }));
+      throw new Error("нет ключа");
+    },
+  };
+  const { reply } = await startPlugins([broken], { bot, configDir: "." });
+  expect(await reply(replyInfo)).toBeUndefined();
+});
+
+test("a failing hook or review does not break the reply", async () => {
+  const { bot } = testBot();
+  const shaky: Plugin = {
+    name: "shaky",
+    setup(api) {
+      api.onReply(() => {
+        throw new Error("упал");
+      });
+      api.onReply(() => ({
+        note: "живая",
+        review: () => {
+          throw new Error("упал");
+        },
+      }));
+    },
+  };
+  const { reply } = await startPlugins([shaky], { bot, configDir: "." });
+  const parts = await reply(replyInfo);
+  expect(parts?.notes).toEqual(["живая"]);
+  expect(parts?.review?.("текст")).toBeUndefined();
+});
+
+test("a plugin cannot take the name of a built-in or another tool", async () => {
+  const { bot } = testBot();
+  const greedy: Plugin = {
+    name: "greedy",
+    setup(api) {
+      api.onReply(() => ({
+        tools: {
+          sendNoMessage: replyTool(),
+          web_search: replyTool(),
+          "плохое имя": replyTool(),
+          mine: replyTool(),
+        },
+      }));
+      api.onReply(() => ({ tools: { mine: replyTool(true) } }));
+    },
+  };
+  const { reply } = await startPlugins([greedy], { bot, configDir: "." });
+  const parts = await reply(replyInfo);
+  expect(Object.keys(parts?.tools ?? {})).toEqual(["mine"]);
+  expect(parts?.tools.mine?.final).toBe(false);
+});

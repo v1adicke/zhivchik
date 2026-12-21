@@ -84,7 +84,7 @@ void embedMissing().catch((error) => {
 });
 
 const runningPlugins = await startPlugins(plugins, { bot, configDir });
-setupBot(bot, runningPlugins.middleware);
+setupBot(bot, runningPlugins);
 
 await botCommands.setCommands(bot);
 

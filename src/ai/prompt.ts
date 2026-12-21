@@ -31,6 +31,7 @@ export function buildMessages({
   tools,
   webSearch,
   stickerCandidates,
+  notes = [],
 }: {
   config: BotConfig;
   userName: string;
@@ -44,6 +45,8 @@ export function buildMessages({
   webSearch?: boolean;
   /** Кандидаты для текстового протокола: у моделей без тулов списка больше негде взять. */
   stickerCandidates?: StickerEntry[];
+  /** Заметки плагинов. Идут в самом конце, чтобы не ломать кэш промпта. */
+  notes?: string[];
 }): ModelMessage[] {
   const msgs: ModelMessage[] = [];
   // Тулов у модели нет, но действия ей всё равно доступны — маркерами.
@@ -103,6 +106,10 @@ export function buildMessages({
         )}`,
       });
     }
+  }
+
+  if (notes.length > 0) {
+    msgs.push({ role: "system", content: notes.join("\n\n") });
   }
 
   msgs.push(buildUserMessage(userMessage, images));
