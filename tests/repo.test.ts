@@ -141,7 +141,13 @@ test("the project has a license and a changelog", async () => {
 
 test("the config guide describes plugins", async () => {
   const guide = await read("CONFIG.md");
-  for (const word of ["config/plugins", "voice", "remember", "onStop"]) {
+  for (const word of [
+    "config/plugins",
+    "voice",
+    "remember",
+    "onStop",
+    "onReply",
+  ]) {
     expect(guide).toContain(word);
   }
 });

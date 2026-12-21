@@ -1,6 +1,6 @@
 import { autoRetry } from "@grammyjs/auto-retry";
 import { stream } from "@grammyjs/stream";
-import { session, type Bot, type Middleware } from "grammy";
+import { session, type Bot } from "grammy";
 import {
   accessControl,
   allowCommand,
@@ -14,6 +14,7 @@ import { ingestMessageMedia } from "./media/ingest";
 import { rememberChatMeta, rememberMessage } from "./memory";
 import { settingsMenu } from "./menus/settings";
 import { handleMessage } from "./messages";
+import type { RunningPlugins } from "./plugins";
 import { initial, toSavedMessage } from "./session";
 import { fileSessionStorage } from "./session-storage";
 import { registerSetup, setupGate } from "./setup";
@@ -22,7 +23,7 @@ import { unpromptedStickers } from "./unprompted";
 
 export function setupBot(
   bot: Bot<MyContext>,
-  plugins?: Middleware<MyContext>,
+  plugins?: Pick<RunningPlugins, "middleware" | "reply">,
 ): void {
   bot.api.config.use(autoRetry());
   bot.use(stream());
@@ -97,8 +98,8 @@ export function setupBot(
   bot.use(botCommands);
 
   if (plugins) {
-    bot.use(plugins);
+    bot.use(plugins.middleware);
   }
 
-  bot.on("message", handleMessage);
+  bot.on("message", (ctx) => handleMessage(ctx, plugins?.reply));
 }
