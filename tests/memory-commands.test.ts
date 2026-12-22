@@ -70,7 +70,7 @@ const sayAs = (
     update_id: updateId++,
     message: {
       message_id: updateId,
-      date: 1,
+      date: Math.floor(Date.now() / 1000),
       chat: where,
       from,
       text,

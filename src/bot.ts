@@ -21,6 +21,9 @@ import { registerSetup, setupGate } from "./setup";
 import type { MyContext } from "./types";
 import { unpromptedStickers } from "./unprompted";
 
+// Пока бот лежал, телеграм копит сообщения до суток и потом отдает все разом
+const STALE_SECONDS = 5 * 60;
+
 export function setupBot(
   bot: Bot<MyContext>,
   plugins?: Pick<RunningPlugins, "middleware" | "reply">,
@@ -78,6 +81,15 @@ export function setupBot(
       }
     }
 
+    await next();
+  });
+
+  // Старое сообщение остается в памяти, но отвечать на него уже поздно
+  bot.use(async (ctx, next) => {
+    const date = ctx.message?.date;
+    if (date !== undefined && Date.now() / 1000 - date > STALE_SECONDS) {
+      return;
+    }
     await next();
   });
 

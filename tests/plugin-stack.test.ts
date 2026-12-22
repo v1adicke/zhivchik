@@ -27,6 +27,7 @@ const { Bot } = await import("grammy");
 const { setupBot } = await import("../src/bot");
 const { initConfig } = await import("../src/config");
 const { startPlugins } = await import("../src/plugins");
+const { getMemoryDb } = await import("../src/memory");
 
 const texts: string[] = [];
 const replies: Array<{ chatId: number; text: string; transcript: unknown[] }> =
@@ -49,14 +50,16 @@ const user = { id: 5, is_bot: false, first_name: "Админ" };
 const chat = { id: 5, type: "private" as const, first_name: "Админ" };
 let updateId = 1;
 
-async function say(text: string): Promise<string[]> {
+const now = () => Math.floor(Date.now() / 1000);
+
+async function say(text: string, date = now()): Promise<string[]> {
   texts.length = 0;
   const command = text.startsWith("/") ? text.split(" ")[0]!.length : 0;
   await bot.handleUpdate({
     update_id: updateId++,
     message: {
       message_id: updateId,
-      date: 1,
+      date,
       chat,
       from: user,
       text,
@@ -128,4 +131,22 @@ test("a message the plugin answered does not reach the reply hook", async () => 
   replies.length = 0;
   await say("!дев");
   expect(replies).toHaveLength(0);
+});
+
+test("messages piled up while the bot was down get no reply", async () => {
+  replies.length = 0;
+  expect(await say("вчерашнее", now() - 3600)).toEqual([]);
+  expect(
+    getMemoryDb()
+      .query("SELECT text FROM messages WHERE text = ?1")
+      .all("вчерашнее"),
+  ).toHaveLength(1);
+  expect(await say("!дев", now() - 3600)).toEqual([]);
+  expect(replies).toHaveLength(0);
+});
+
+test("a message from a short restart still gets a reply", async () => {
+  replies.length = 0;
+  await say("только что", now() - 60);
+  expect(replies).toHaveLength(1);
 });
