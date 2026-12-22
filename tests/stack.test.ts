@@ -63,7 +63,7 @@ const say = (text: string) =>
   send({
     message: {
       message_id: updateId,
-      date: 1,
+      date: Math.floor(Date.now() / 1000),
       chat,
       from: user,
       text,
